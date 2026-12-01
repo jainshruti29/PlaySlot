@@ -11,6 +11,7 @@ security:
 tags:
   - name: "Identity"
   - name: "Venues"
+  - name: "Sports"
   - name: "Search"
   - name: "Slots"
   - name: "Bookings"
@@ -214,6 +215,139 @@ paths:
                 $ref: "#/components/schemas/Problem"
         "401":
           $ref: "#/components/responses/InvalidAccessToken"
+  "/admin/sports":
+    get:
+      tags: ["Sports"]
+      operationId: "listSports"
+      description: "List all sports, including disabled entries."
+      responses:
+        "200":
+          description: "Catalog response."
+          content:
+            "application/json":
+              schema:
+                type: "array"
+                items:
+                  $ref: "#/components/schemas/Sport"
+        "401":
+          $ref: "#/components/responses/InvalidAccessToken"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      tags: ["Sports"]
+      operationId: "createSport"
+      description: "Create a sport with a unique canonical code."
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              $ref: "#/components/schemas/SportCreate"
+      responses:
+        "201":
+          description: "Catalog response."
+          headers:
+            Location:
+              schema:
+                type: "string"
+                format: "uri-reference"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Sport"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/InvalidAccessToken"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          description: "SPORT_CODE_EXISTS."
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+  "/admin/sports/{sportId}":
+    get:
+      tags: ["Sports"]
+      operationId: "getSport"
+      description: "Get a sport by UUID."
+      parameters:
+        - name: "sportId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+            format: "uuid"
+      responses:
+        "200":
+          description: "Catalog response."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Sport"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/InvalidAccessToken"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    patch:
+      tags: ["Sports"]
+      operationId: "updateSport"
+      description: "Rename, enable or disable a sport. Codes are immutable."
+      parameters:
+        - name: "sportId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+            format: "uuid"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              $ref: "#/components/schemas/SportUpdate"
+      responses:
+        "200":
+          description: "Catalog response."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Sport"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/InvalidAccessToken"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    delete:
+      tags: ["Sports"]
+      operationId: "disableSport"
+      description: "Disable a sport without deleting historical references."
+      parameters:
+        - name: "sportId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+            format: "uuid"
+      responses:
+        "204":
+          description: "Sport disabled."
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/InvalidAccessToken"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   "/venues":
     post:
       tags: ["Venues"]
@@ -1412,6 +1546,42 @@ components:
             type: "string"
             enum: ["CUSTOMER", "PARTNER", "ADMIN"]
       additionalProperties: false
+    Sport:
+      type: "object"
+      additionalProperties: false
+      required: ["id", "code", "name", "enabled"]
+      properties:
+        id:
+          type: "string"
+          format: "uuid"
+        code:
+          type: "string"
+          maxLength: 40
+          pattern: "^[a-z][a-z0-9]*(-[a-z0-9]+)*$"
+        name:
+          type: "string"
+          minLength: 1
+          maxLength: 100
+        enabled:
+          type: "boolean"
+    SportCreate:
+      type: "object"
+      additionalProperties: false
+      required: ["code", "name"]
+      properties:
+        code:
+          $ref: "#/components/schemas/Sport/properties/code"
+        name:
+          $ref: "#/components/schemas/Sport/properties/name"
+    SportUpdate:
+      type: "object"
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        name:
+          $ref: "#/components/schemas/Sport/properties/name"
+        enabled:
+          $ref: "#/components/schemas/Sport/properties/enabled"
     CreateVenue:
       type: "object"
       required: ["name", "address", "latitude", "longitude", "venueTimeZone"]

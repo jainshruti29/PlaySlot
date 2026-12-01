@@ -763,11 +763,64 @@ class FlywayMigrationIT {
     }
 
     @Test
+    void administratorsManageSportsAndCanRestoreDisabledEntries() throws Exception {
+        try (var client = HttpClient.newHttpClient()) {
+            var customer = registerAndLogin(client);
+            var administrator = registerAndLogin(client);
+            replacePlatformRole(administrator.userId(), "ADMIN");
+            String path = "/api/v1/admin/sports";
+            String bearer = administrator.access();
+            String body = "{\"code\":\"table-tennis\",\"name\":\" Table Tennis \"}";
+            assertAuthFailure(call(client, "GET", path, null), "INVALID_ACCESS_TOKEN");
+            assertForbidden(call(client, "GET", path, customer.access()));
+            assertForbidden(profileWrite(client, "POST", path, customer.access(), body));
+
+            var seedList = call(client, "GET", path, bearer);
+            assertThat(seedList.statusCode()).isEqualTo(200);
+            List<String> codes = JsonPath.read(seedList.body(), "$[*].code");
+            assertThat(codes).containsExactly("badminton", "basketball", "cricket", "football", "pickleball", "tennis");
+            var created = profileWrite(client, "POST", path, bearer, body);
+            assertThat(created.statusCode()).isEqualTo(201);
+            String id = JsonPath.read(created.body(), "$.id");
+            String name = JsonPath.read(created.body(), "$.name");
+            assertThat(name).isEqualTo("Table Tennis");
+            String resource = path + "/" + id;
+            assertThat(created.headers().firstValue("Location")).contains(resource);
+            assertThat(call(client, "GET", resource, bearer).statusCode()).isEqualTo(200);
+            var duplicate = profileWrite(client, "POST", path, bearer, body);
+            assertThat(duplicate.statusCode()).isEqualTo(409);
+            String reason = JsonPath.read(duplicate.body(), "$.code");
+            assertThat(reason).isEqualTo("SPORT_CODE_EXISTS");
+            assertThat(profileWrite(client, "POST", path, bearer,
+                "{\"code\":\"Invalid Code\",\"name\":\"Test\"}").statusCode()).isEqualTo(400);
+            assertThat(profileWrite(client, "PATCH", resource, bearer,
+                "{\"code\":\"different\",\"name\":\"Test\"}").statusCode()).isEqualTo(400);
+            assertThat(profileWrite(client, "PATCH", resource, bearer, "{}").statusCode()).isEqualTo(400);
+            assertThat(profileWrite(client, "PATCH", resource, bearer,
+                "{\"name\":\"  \"}").statusCode()).isEqualTo(400);
+            assertThat(profileWrite(client, "PATCH", resource, bearer,
+                "{\"name\":\"Indoor Table Tennis\"}").statusCode()).isEqualTo(200);
+            assertThat(call(client, "DELETE", resource, bearer).statusCode()).isEqualTo(204);
+            assertThat(call(client, "DELETE", resource, bearer).statusCode()).isEqualTo(204);
+            var disabled = call(client, "GET", resource, bearer);
+            boolean enabled = JsonPath.read(disabled.body(), "$.enabled");
+            String changedName = JsonPath.read(disabled.body(), "$.name");
+            assertThat(enabled).isFalse();
+            assertThat(changedName).isEqualTo("Indoor Table Tennis");
+            var restored = profileWrite(client, "PATCH", resource, bearer, "{\"enabled\":true}");
+            assertThat(restored.statusCode()).isEqualTo(200);
+            boolean restoredEnabled = JsonPath.read(restored.body(), "$.enabled");
+            assertThat(restoredEnabled).isTrue();
+            assertThat(call(client, "GET", path + "/" + UUID.randomUUID(), bearer).statusCode()).isEqualTo(404);
+        }
+    }
+
+    @Test
     void appliesMigrationsAndEnablesExtensionsOnCleanPostgresql() {
         assertThat(jdbc.queryForList("""
             SELECT version FROM flyway.flyway_schema_history
             WHERE success AND version IS NOT NULL ORDER BY installed_rank
-            """, String.class)).startsWith("1", "2", "3", "4", "5");
+            """, String.class)).startsWith("1", "2", "3", "4", "5", "6");
         assertThat(jdbc.queryForList("""
             SELECT extname FROM pg_extension WHERE extname IN ('postgis', 'btree_gist')
             """, String.class)).containsExactlyInAnyOrder("postgis", "btree_gist");
