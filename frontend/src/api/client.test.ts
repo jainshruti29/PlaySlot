@@ -59,6 +59,7 @@ describe('API client', () => {
     const [url, request] = fetcher.mock.calls[0];
     expect(url).toBe('/api/v1/bookings?cursor=next+%2B&limit=20');
     expect(request?.method).toBe('POST');
+    expect(request?.credentials).toBe('omit');
     expect(request?.body).toBe('{"quoteId":"quote"}');
     const headers = new Headers(request?.headers);
     expect(headers.get('Accept')).toBe('application/json, application/problem+json');
@@ -140,12 +141,16 @@ describe('API client', () => {
     const decodeEmpty = vi.fn((value: unknown) => value);
     fetcher
       .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(new Response(null, { status: 202 }))
       .mockRejectedValueOnce(new TypeError('private network details'));
 
     await expect(
       client.request('/example', { method: 'DELETE', decode: decodeEmpty }),
     ).resolves.toBeUndefined();
     expect(decodeEmpty).toHaveBeenCalledWith(undefined);
+    await expect(
+      client.request('/example', { method: 'POST', decode: decodeEmpty }),
+    ).resolves.toBeUndefined();
     await expect(client.health()).rejects.toMatchObject({
       kind: 'network',
       code: 'NETWORK_ERROR',

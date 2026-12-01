@@ -1,0 +1,80 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createSession } from './session';
+
+function fixture() {
+  const pair = { accessToken: 'access', refreshToken: 'refresh', expiresIn: 600 };
+  const successor = { ...pair, accessToken: 'next-access', refreshToken: 'next-refresh' };
+  const profile = {
+    accountId: 'owner',
+    email: 'owner@example.test',
+    displayName: null,
+    emailVerified: false,
+  };
+  const api = {
+    login: vi.fn(async () => pair),
+    refresh: vi.fn(async () => successor),
+    logout: vi.fn(async () => undefined),
+    me: vi.fn(async () => profile),
+  };
+  return { api, profile, successor, session: createSession(api) };
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe('in-memory authentication session', () => {
+  it('loads the authenticated profile and rotates the timer-managed session once', async () => {
+    vi.useFakeTimers();
+    const { api, session, profile } = fixture();
+    await session.login('owner@example.test', 'password');
+    expect(session.getSnapshot()).toEqual({ profile, notice: null });
+    await vi.advanceTimersByTimeAsync(570_000);
+    expect(api.refresh).toHaveBeenCalledExactlyOnceWith('refresh');
+    expect(api.me).toHaveBeenLastCalledWith('next-access');
+    await session.logout();
+    expect(api.logout).toHaveBeenCalledExactlyOnceWith('next-refresh');
+    expect(session.getSnapshot().profile).toBeNull();
+  });
+
+  it('deduplicates refresh and never restores a logged-out session', async () => {
+    const { api, successor, session } = fixture();
+    let finish!: (value: typeof successor) => void;
+    api.refresh.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    await session.login('owner@example.test', 'password');
+    const refreshing = session.refresh();
+    expect(session.refresh()).toBe(refreshing);
+    await session.logout();
+    finish(successor);
+    await refreshing;
+    expect(api.refresh).toHaveBeenCalledTimes(1);
+    expect(api.logout).toHaveBeenCalledExactlyOnceWith('refresh');
+    expect(session.getSnapshot().profile).toBeNull();
+  });
+
+  it('clears the session and requires sign-in after a failed rotation', async () => {
+    const { api, session } = fixture();
+    await session.login('owner@example.test', 'password');
+    api.refresh.mockRejectedValueOnce(new Error('Unavailable'));
+    await session.refresh();
+    expect(session.getSnapshot()).toEqual({
+      profile: null,
+      notice: 'Your session ended. Sign in again to continue.',
+    });
+  });
+
+  it('clears locally if the server cannot confirm logout', async () => {
+    const { api, session } = fixture();
+    await session.login('owner@example.test', 'password');
+    api.logout.mockRejectedValueOnce(new Error('Unavailable'));
+    await session.logout();
+    expect(session.getSnapshot()).toEqual({
+      profile: null,
+      notice: 'Signed out here. Server sign-out could not be confirmed.',
+    });
+  });
+});

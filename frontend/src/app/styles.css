@@ -392,6 +392,31 @@ a {
   outline-color: #fff;
 }
 
+.auth-card {
+  display: grid;
+  gap: 18px;
+  width: min(100%, 460px);
+  margin: 12px auto;
+  padding: clamp(16px, 4vw, 32px);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: #fff;
+  overflow-wrap: anywhere;
+}
+
+.auth-card h1,
+.auth-card p {
+  margin: 0;
+}
+
+.auth-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+  color: var(--green);
+}
+
 @media (max-width: 900px) {
   .workspace {
     display: block;

@@ -42,6 +42,7 @@ interface RequestOptions<TResponse, TBody> {
   query?: Record<string, string | number | boolean | null | undefined>;
   headers?: HeadersInit;
   signal?: AbortSignal;
+  timeoutMs?: number;
 }
 
 interface BackendHealth {
@@ -70,7 +71,15 @@ export function createApiClient(
 
 async function execute<TResponse, TBody>(
   url: string,
-  { decode, method = 'GET', query, body, headers, signal }: RequestOptions<TResponse, TBody>,
+  {
+    decode,
+    method = 'GET',
+    query,
+    body,
+    headers,
+    signal,
+    timeoutMs,
+  }: RequestOptions<TResponse, TBody>,
   fetcher: typeof fetch,
 ): Promise<TResponse> {
   signal?.throwIfAborted();
@@ -83,6 +92,9 @@ async function execute<TResponse, TBody>(
   const requestHeaders = new Headers(headers);
   requestHeaders.set('Accept', 'application/json, application/problem+json');
   const requestBody = body === undefined ? undefined : JSON.stringify(body);
+  const timeout = timeoutMs === undefined ? undefined : AbortSignal.timeout(timeoutMs);
+  const requestSignal =
+    signal && timeout ? AbortSignal.any([signal, timeout]) : (signal ?? timeout);
   if (requestBody !== undefined) requestHeaders.set('Content-Type', 'application/json');
 
   let response: Response;
@@ -91,7 +103,8 @@ async function execute<TResponse, TBody>(
       method,
       headers: requestHeaders,
       body: requestBody,
-      signal,
+      signal: requestSignal,
+      credentials: 'omit',
     });
   } catch (error) {
     throwIfCancelled(error, signal);
@@ -105,7 +118,12 @@ async function execute<TResponse, TBody>(
   const correlationId = response.headers.get('X-Correlation-ID') ?? undefined;
   let payload: unknown;
   try {
-    if (response.status !== 204 && response.status !== 205) payload = await response.json();
+    if (response.status === 202 && response.ok) {
+      const text = await response.text();
+      if (text.trim()) payload = JSON.parse(text) as unknown;
+    } else if (response.status !== 204 && response.status !== 205) {
+      payload = await response.json();
+    }
   } catch (error) {
     throwIfCancelled(error, signal);
     if (response.ok) throw invalidResponse(response.status, correlationId);

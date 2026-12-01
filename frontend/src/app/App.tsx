@@ -8,6 +8,7 @@ import MenuRounded from '@mui/icons-material/MenuRounded';
 import ScheduleOutlined from '@mui/icons-material/ScheduleOutlined';
 import {
   Button,
+  Alert,
   CardActionArea,
   Drawer,
   IconButton,
@@ -15,8 +16,10 @@ import {
   ListItem,
   ListItemButton,
 } from '@mui/material';
-import { Link, NavLink, Route, Routes, useLocation } from 'react-router';
+import { Link, NavLink, Navigate, Outlet, Route, Routes, useLocation } from 'react-router';
 import BackendStatus from './BackendStatus';
+import AuthPage from '../auth/AuthPage';
+import { session, useSession } from '../auth/session';
 
 const sections = [
   {
@@ -43,6 +46,46 @@ const sections = [
 ];
 
 const navigation = [{ path: '/', label: 'Overview', icon: GridViewRounded }, ...sections];
+
+const accountPages = new Map([
+  ['/account', 'Account'],
+  ['/login', 'Sign in'],
+  ['/register', 'Create account'],
+  ['/recover', 'Reset password'],
+  ['/verify-email', 'Verify email'],
+]);
+
+function RequireSession() {
+  const { profile } = useSession();
+  const { pathname } = useLocation();
+  return profile ? <Outlet /> : <Navigate to="/login" state={{ from: pathname }} replace />;
+}
+
+function Account() {
+  const { profile } = useSession();
+  const { state } = useLocation();
+  if (!profile) return null;
+  const message = typeof state?.message === 'string' ? state.message : '';
+  return (
+    <section className="auth-card" aria-labelledby="account-heading">
+      <h1 id="account-heading">Your account</h1>
+      {message && (
+        <Alert severity="success" role="status">
+          {message}
+        </Alert>
+      )}
+      {profile.displayName && <p>{profile.displayName}</p>}
+      <p>{profile.email}</p>
+      {profile.emailVerified ? (
+        <p>Email verified</p>
+      ) : (
+        <Button component={Link} to="/verify-email" variant="outlined">
+          Verify email
+        </Button>
+      )}
+    </section>
+  );
+}
 
 function WorkspaceNavigation({ onNavigate }: { onNavigate?: () => void }) {
   return (
@@ -146,11 +189,12 @@ function NotFound() {
 }
 
 export default function App() {
+  const { profile } = useSession();
   const [menuOpen, setMenuOpen] = useState(false);
   const { pathname } = useLocation();
   const normalizedPath = pathname.replace(/\/+$/, '') || '/';
   const currentPage = navigation.find(({ path }) => path === normalizedPath);
-  const pageTitle = currentPage?.label ?? 'Page not found';
+  const pageTitle = currentPage?.label ?? accountPages.get(normalizedPath) ?? 'Page not found';
 
   useEffect(() => {
     document.title = `${pageTitle} | PlaySlot`;
@@ -191,20 +235,38 @@ export default function App() {
           </div>
           <div className="top-bar-end">
             <BackendStatus />
-            <span className="portal-label">Partner portal</span>
+            {profile ? (
+              <>
+                <Button component={Link} to="/account">
+                  Account
+                </Button>
+                <Button onClick={() => void session.logout()}>Sign out</Button>
+              </>
+            ) : (
+              <Button component={Link} to="/login">
+                Sign in
+              </Button>
+            )}
           </div>
         </header>
 
         <main className="main-content" id="main-content" tabIndex={-1}>
           <Routes>
             <Route index element={<Overview />} />
-            {sections.map((section) => (
-              <Route
-                key={section.path}
-                path={section.path}
-                element={<SectionPage section={section} />}
-              />
-            ))}
+            <Route path="/login" element={<AuthPage key="login" mode="login" />} />
+            <Route path="/register" element={<AuthPage key="register" mode="register" />} />
+            <Route path="/recover" element={<AuthPage key="recover" mode="recover" />} />
+            <Route path="/verify-email" element={<AuthPage key="verify" mode="verify" />} />
+            <Route element={<RequireSession />}>
+              <Route path="/account" element={<Account />} />
+              {sections.map((section) => (
+                <Route
+                  key={section.path}
+                  path={section.path}
+                  element={<SectionPage section={section} />}
+                />
+              ))}
+            </Route>
             <Route path="*" element={<NotFound />} />
           </Routes>
         </main>
