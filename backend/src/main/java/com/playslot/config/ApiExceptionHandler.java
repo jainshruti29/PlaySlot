@@ -65,6 +65,10 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
             case MEDIA_LIMIT -> new ApiProblemException(HttpStatus.CONFLICT, "MEDIA_LIMIT", "The venue already has 12 photos.");
             case MEDIA_UNAVAILABLE -> new ApiProblemException(HttpStatus.SERVICE_UNAVAILABLE, "DEPENDENCY_UNAVAILABLE",
                 "Photo storage is temporarily unavailable.");
+            case INVALID_SCHEDULE -> new ApiProblemException(HttpStatus.BAD_REQUEST, "INVALID_SCHEDULE",
+                "Supply valid, nonoverlapping schedule intervals and timezone settings.");
+            case SCHEDULE_CONFLICT -> new ApiProblemException(HttpStatus.CONFLICT, "SCHEDULE_CONFLICT",
+                "The change conflicts with the venue calendar or its timezone history.");
         };
         return handleApiProblem(problem, request);
     }

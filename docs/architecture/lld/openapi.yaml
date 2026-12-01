@@ -774,6 +774,191 @@ paths:
           description: "Unsupported or invalid image."
         "503":
           $ref: "#/components/responses/Unavailable"
+  "/partner/venues/{venueId}/hours":
+    get:
+      tags: ["Venues"]
+      operationId: "getVenueCalendarDay"
+      parameters:
+        - $ref: "#/components/parameters/VenueId"
+        - name: "date"
+          in: "query"
+          required: true
+          schema:
+            type: "string"
+            format: "date"
+      responses:
+        "200":
+          description: "Venue calendar operation completed."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/VenueCalendarDay"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/InvalidAccessToken"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    post:
+      tags: ["Venues"]
+      operationId: "createVenueSchedule"
+      parameters:
+        - $ref: "#/components/parameters/VenueId"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              $ref: "#/components/schemas/VenueWeeklyHours"
+      responses:
+        "201":
+          description: "Venue calendar operation completed."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/VenueScheduleRevision"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/InvalidAccessToken"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: "Schedule conflict."
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+  "/partner/venues/{venueId}/hours/exceptions/{date}":
+    put:
+      tags: ["Venues"]
+      operationId: "setVenueDateException"
+      parameters:
+        - $ref: "#/components/parameters/VenueId"
+        - name: "date"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+            format: "date"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              $ref: "#/components/schemas/VenueDateException"
+      responses:
+        "204":
+          description: "Venue calendar operation completed."
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/InvalidAccessToken"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: "Schedule conflict."
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+  "/partner/venues/{venueId}/time-zone":
+    put:
+      tags: ["Venues"]
+      operationId: "setVenueTimeZone"
+      parameters:
+        - $ref: "#/components/parameters/VenueId"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              $ref: "#/components/schemas/VenueTimeZone"
+      responses:
+        "204":
+          description: "Venue calendar operation completed."
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/InvalidAccessToken"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: "Schedule conflict."
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+  "/partner/venues/{venueId}/closures":
+    post:
+      tags: ["Venues"]
+      operationId: "createVenueClosure"
+      parameters:
+        - $ref: "#/components/parameters/VenueId"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              $ref: "#/components/schemas/VenueClosureInput"
+      responses:
+        "201":
+          description: "Venue calendar operation completed."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/VenueClosure"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/InvalidAccessToken"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: "Schedule conflict."
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+  "/partner/venues/{venueId}/closures/{closureId}":
+    delete:
+      tags: ["Venues"]
+      operationId: "cancelVenueClosure"
+      parameters:
+        - $ref: "#/components/parameters/VenueId"
+        - name: "closureId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+            format: "uuid"
+      responses:
+        "204":
+          description: "Venue calendar operation completed."
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/InvalidAccessToken"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: "Schedule conflict."
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
   "/partner/venues/{venueId}/courts":
     get:
       tags: ["Venues"]
@@ -2006,6 +2191,112 @@ components:
         reasonCode:
           type: "string"
           pattern: "^[A-Z][A-Z0-9_]{0,63}$"
+    VenueHourInterval:
+      type: "object"
+      required: ["startMinute", "endMinute"]
+      properties:
+        startMinute:
+          type: "integer"
+          minimum: 0
+          maximum: 1439
+        endMinute:
+          type: "integer"
+          minimum: 0
+          maximum: 1440
+    VenueWeeklyHours:
+      type: "object"
+      required: ["effectiveFrom", "windows"]
+      properties:
+        effectiveFrom:
+          type: "string"
+          format: "date"
+        windows:
+          type: "array"
+          maxItems: 70
+          items:
+            allOf:
+              - $ref: "#/components/schemas/VenueHourInterval"
+              - type: "object"
+                required: ["day"]
+                properties:
+                  day:
+                    type: "integer"
+                    minimum: 1
+                    maximum: 7
+                description: "ISO weekday. An end minute below the start minute rolls into the next day."
+    VenueScheduleRevision:
+      type: "object"
+      required: ["revision"]
+      properties:
+        revision:
+          type: "integer"
+          minimum: 1
+    VenueDateException:
+      type: "object"
+      required: ["closed", "intervals"]
+      properties:
+        closed:
+          type: "boolean"
+        intervals:
+          type: "array"
+          maxItems: 24
+          items:
+            $ref: "#/components/schemas/VenueHourInterval"
+          description: "Use no intervals for a closed day. Open exceptions require same-day intervals."
+    VenueTimeZone:
+      type: "object"
+      required: ["timeZone"]
+      properties:
+        timeZone:
+          type: "string"
+          maxLength: 64
+          description: "IANA zone ID."
+    VenueClosureInput:
+      type: "object"
+      required: ["startsAt", "endsAt", "reason"]
+      properties:
+        courtId:
+          type: ["string", "null"]
+          format: "uuid"
+          description: "Omit for venue-wide maintenance."
+        startsAt:
+          type: "string"
+          format: "date-time"
+        endsAt:
+          type: "string"
+          format: "date-time"
+        reason:
+          type: "string"
+          minLength: 1
+          maxLength: 160
+    VenueClosure:
+      allOf:
+        - $ref: "#/components/schemas/VenueClosureInput"
+        - type: "object"
+          required: ["id"]
+          properties:
+            id:
+              type: "string"
+              format: "uuid"
+    VenueCalendarDay:
+      allOf:
+        - $ref: "#/components/schemas/VenueTimeZone"
+        - type: "object"
+          required: ["date", "exception", "hours", "closures"]
+          properties:
+            date:
+              type: "string"
+              format: "date"
+            exception:
+              type: "boolean"
+            hours:
+              type: "array"
+              items:
+                $ref: "#/components/schemas/VenueHourInterval"
+            closures:
+              type: "array"
+              items:
+                $ref: "#/components/schemas/VenueClosure"
     CreateCourt:
       type: "object"
       required: ["name", "sportIds"]

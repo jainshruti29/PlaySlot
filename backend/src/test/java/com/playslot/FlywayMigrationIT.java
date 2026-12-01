@@ -895,7 +895,63 @@ class FlywayMigrationIT {
                 + "WHERE venue_id = ? AND action = 'VENUE_APPROVED'", UUID.class, venueId)).isEqualTo(reviewer.userId());
             verifyVenuePublication(client, owner, unrelated, venueId);
             verifyVenuePhotos(client, owner, reviewer, unrelated, venueId);
+            verifyVenueHours(client, owner, unrelated, venueId);
         }
+    }
+
+    private void verifyVenueHours(HttpClient client, SignInFixture owner, SignInFixture outsider, UUID venueId)
+        throws Exception {
+        String path = "/api/v1/partner/venues/" + venueId;
+        String token = owner.access();
+        assertThat(profileWrite(client, "PUT", path + "/time-zone", token,
+            "{\"timeZone\":\"Invalid/Zone\"}").statusCode()).isEqualTo(400);
+        assertThat(profileWrite(client, "PUT", path + "/time-zone", token,
+            "{\"timeZone\":\"America/New_York\"}").statusCode()).isEqualTo(204);
+        String weekly = """
+            {"effectiveFrom":"2030-03-10","windows":[{"day":7,"startMinute":1320,"endMinute":120}]}
+            """;
+        assertThat(profileWrite(client, "POST", path + "/hours", outsider.access(), weekly).statusCode()).isEqualTo(404);
+        String overlap = """
+            {"effectiveFrom":"2030-03-10","windows":[{"day":7,"startMinute":1320,"endMinute":120},
+              {"day":1,"startMinute":60,"endMinute":180}]}
+            """;
+        assertThat(profileWrite(client, "POST", path + "/hours", token, overlap).statusCode()).isEqualTo(400);
+        assertThat(profileWrite(client, "POST", path + "/hours", token, weekly).statusCode()).isEqualTo(201);
+        assertThat(profileWrite(client, "POST", path + "/hours", token, weekly).statusCode()).isEqualTo(409);
+        assertThat(profileWrite(client, "PUT", path + "/time-zone", token,
+            "{\"timeZone\":\"Asia/Kolkata\"}").statusCode()).isEqualTo(409);
+        var sunday = call(client, "GET", path + "/hours?date=2030-03-10", token);
+        assertThat(sunday.statusCode()).isEqualTo(200);
+        int sundayEnd = JsonPath.read(sunday.body(), "$.hours[0].endMinute");
+        assertThat(sundayEnd).isEqualTo(1440);
+        var monday = call(client, "GET", path + "/hours?date=2030-03-11", token);
+        assertThat(monday.statusCode()).isEqualTo(200);
+        int mondayEnd = JsonPath.read(monday.body(), "$.hours[0].endMinute");
+        assertThat(mondayEnd).isEqualTo(120);
+        String exception = path + "/hours/exceptions/2030-03-11";
+        assertThat(profileWrite(client, "PUT", exception, token,
+            "{\"closed\":false,\"intervals\":[{\"startMinute\":90,\"endMinute\":150},{\"startMinute\":120,\"endMinute\":180}]}")
+            .statusCode()).isEqualTo(400);
+        assertThat(profileWrite(client, "PUT", exception, token, "{\"closed\":true,\"intervals\":[]}").statusCode())
+            .isEqualTo(204);
+        var closedMonday = call(client, "GET", path + "/hours?date=2030-03-11", token);
+        boolean overridden = JsonPath.read(closedMonday.body(), "$.exception");
+        List<?> closedHours = JsonPath.read(closedMonday.body(), "$.hours");
+        assertThat(overridden).isTrue();
+        assertThat(closedHours).isEmpty();
+
+        String closure = "{\"startsAt\":\"2030-03-11T03:00:00Z\",\"endsAt\":\"2030-03-11T04:00:00Z\",\"reason\":\"Maintenance\"}";
+        assertThat(profileWrite(client, "POST", path + "/closures", token,
+            closure.replace("04:00:00Z", "02:00:00Z")).statusCode()).isEqualTo(400);
+        var created = profileWrite(client, "POST", path + "/closures", token, closure);
+        assertThat(created.statusCode()).isEqualTo(201);
+        assertThat(profileWrite(client, "POST", path + "/closures", token, closure).statusCode()).isEqualTo(409);
+        String id = JsonPath.read(created.body(), "$.id");
+        assertThat(call(client, "GET", path + "/hours?date=2030-03-10", token).body()).contains(id);
+        assertThat(call(client, "GET", path + "/hours?date=2030-03-11", token).body()).doesNotContain(id);
+        assertThat(call(client, "DELETE", path + "/closures/" + id, outsider.access()).statusCode()).isEqualTo(404);
+        assertThat(call(client, "DELETE", path + "/closures/" + id, token).statusCode()).isEqualTo(204);
+        assertThat(call(client, "GET", path + "/hours?date=2030-03-10", token).body()).doesNotContain(id);
     }
 
     private void verifyVenuePhotos(HttpClient client, SignInFixture owner, SignInFixture reviewer,
@@ -1056,7 +1112,7 @@ class FlywayMigrationIT {
         assertThat(jdbc.queryForList("""
             SELECT version FROM flyway.flyway_schema_history
             WHERE success AND version IS NOT NULL ORDER BY installed_rank
-            """, String.class)).startsWith("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11");
+            """, String.class)).startsWith("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12");
         assertThat(jdbc.queryForList("""
             SELECT extname FROM pg_extension WHERE extname IN ('postgis', 'btree_gist')
             """, String.class)).containsExactlyInAnyOrder("postgis", "btree_gist");

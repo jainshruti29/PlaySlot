@@ -1,0 +1,117 @@
+package com.playslot.catalog.infrastructure;
+
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.UUID;
+
+import com.playslot.catalog.application.port.in.VenueScheduleCatalog;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+
+@Repository
+@Transactional(propagation = Propagation.MANDATORY)
+class PostgresVenueScheduleCatalog implements VenueScheduleCatalog {
+
+    private final JdbcTemplate jdbc;
+
+    PostgresVenueScheduleCatalog(JdbcTemplate jdbc) { this.jdbc = jdbc; }
+
+    @Override
+    public long addSchedule(UUID venue, LocalDate effectiveFrom, String zone, List<Window> windows) {
+        UUID schedule = UUID.randomUUID();
+        var revisions = jdbc.queryForList("""
+            INSERT INTO catalog.venue_schedules (id, venue_id, revision, effective_from, time_zone)
+            SELECT ?, ?, coalesce(max(revision), 0) + 1, ?, ? FROM catalog.venue_schedules WHERE venue_id = ?
+            ON CONFLICT (venue_id, effective_from) DO NOTHING RETURNING revision
+            """, Long.class, schedule, venue, effectiveFrom, zone, venue);
+        if (revisions.isEmpty()) return 0;
+        jdbc.batchUpdate("""
+            INSERT INTO catalog.schedule_windows (schedule_id, iso_weekday, opens_minute, closes_minute)
+            VALUES (?, ?, ?, ?)
+            """, windows.stream().map(window -> new Object[] {
+                schedule, window.day(), window.startMinute(), window.endMinute()
+            }).toList());
+        return revisions.getFirst();
+    }
+
+    @Override
+    public void putException(UUID venue, LocalDate date, boolean closed, List<Window> windows) {
+        jdbc.update("""
+            INSERT INTO catalog.venue_date_exceptions (venue_id, local_date, closed) VALUES (?, ?, ?)
+            ON CONFLICT (venue_id, local_date) DO UPDATE SET closed = excluded.closed, updated_at = now()
+            """, venue, date, closed);
+        jdbc.update("DELETE FROM catalog.venue_exception_windows WHERE venue_id = ? AND local_date = ?", venue, date);
+        jdbc.batchUpdate("""
+            INSERT INTO catalog.venue_exception_windows (venue_id, local_date, opens_minute, closes_minute)
+            VALUES (?, ?, ?, ?)
+            """, windows.stream().map(window -> new Object[] {
+                venue, date, window.startMinute(), window.endMinute()
+            }).toList());
+    }
+
+    @Override
+    public boolean hasException(UUID venue, LocalDate date) {
+        return !jdbc.queryForList("SELECT closed FROM catalog.venue_date_exceptions WHERE venue_id = ? AND local_date = ?",
+            Boolean.class, venue, date).isEmpty();
+    }
+
+    @Override
+    public List<Window> hours(UUID venue, LocalDate date, boolean exception) {
+        int day = date.getDayOfWeek().getValue();
+        String sql = exception ? """
+            SELECT opens_minute, closes_minute FROM catalog.venue_exception_windows
+            WHERE venue_id = ? AND local_date = ? ORDER BY opens_minute
+            """ : """
+            SELECT opens_minute, closes_minute FROM catalog.schedule_windows
+            WHERE schedule_id = (SELECT id FROM catalog.venue_schedules WHERE venue_id = ? AND effective_from <= ?
+                ORDER BY effective_from DESC LIMIT 1) AND iso_weekday = ? ORDER BY opens_minute
+            """;
+        Object[] args = exception ? new Object[]{venue, date} : new Object[]{venue, date, day};
+        return jdbc.query(sql, (row, index) -> new Window(day, row.getInt(1), row.getInt(2)), args);
+    }
+
+    @Override
+    public boolean changeZone(UUID venue, String zone) {
+        return jdbc.update("""
+            UPDATE catalog.venues SET time_zone = ?, version = version + 1, submitted_version = NULL,
+                approval_state = CASE WHEN approval_state = 'APPROVED' THEN 'NOT_SUBMITTED' ELSE approval_state END,
+                updated_at = greatest(updated_at, now())
+            WHERE id = ? AND publication_state <> 'PUBLISHED' AND approval_state NOT IN ('IN_REVIEW', 'SUSPENDED')
+              AND NOT EXISTS (SELECT 1 FROM catalog.venue_schedules WHERE venue_id = ?)
+              AND NOT EXISTS (SELECT 1 FROM catalog.venue_date_exceptions WHERE venue_id = ?)
+              AND NOT EXISTS (SELECT 1 FROM catalog.venue_closures WHERE venue_id = ?)
+            """, zone, venue, venue, venue, venue) == 1;
+    }
+
+    @Override
+    public boolean addClosure(UUID venue, Closure closure) {
+        return jdbc.update("""
+            INSERT INTO catalog.venue_closures (id, venue_id, court_id, starts_at, ends_at, reason)
+            VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING
+            """, closure.id(), venue, closure.courtId(), utc(closure.startsAt()), utc(closure.endsAt()), closure.reason()) == 1;
+    }
+
+    @Override
+    public List<Closure> closures(UUID venue, Instant from, Instant to) {
+        return jdbc.query("""
+            SELECT id, court_id, starts_at, ends_at, reason FROM catalog.venue_closures
+            WHERE venue_id = ? AND cancelled_at IS NULL AND starts_at < ? AND ends_at > ? ORDER BY starts_at, id
+            """, (row, index) -> new Closure(row.getObject(1, UUID.class), row.getObject(2, UUID.class),
+            row.getObject(3, OffsetDateTime.class).toInstant(), row.getObject(4, OffsetDateTime.class).toInstant(),
+            row.getString(5)), venue, utc(to), utc(from));
+    }
+
+    @Override
+    public boolean cancelClosure(UUID venue, UUID closure) {
+        return jdbc.update("""
+            UPDATE catalog.venue_closures SET cancelled_at = coalesce(cancelled_at, now()) WHERE venue_id = ? AND id = ?
+            """, venue, closure) == 1;
+    }
+
+    private static OffsetDateTime utc(Instant instant) { return instant.atOffset(ZoneOffset.UTC); }
+}

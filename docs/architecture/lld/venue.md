@@ -73,6 +73,16 @@ Owners and managers upload JPEG or PNG through `POST /api/v1/partner/venues/{ven
 
 Venue responses include photo IDs, alt text, and API URLs. Members and designated reviewers have scoped preview routes. Public routes require an approved, published venue. The application mediates both local and S3 retrieval and sends `Cache-Control: no-store`. Storage uses generated IDs and a private S3 bucket in production. A failed database transaction triggers best-effort object cleanup. A process crash or an unknown commit outcome may require an orphan reconciliation job.
 
+## Operating hours and maintenance
+
+Venue members read a local calendar date at `GET /api/v1/partner/venues/{venueId}/hours?date=YYYY-MM-DD`. Owners and managers append dated weekly revisions at `POST /hours` and replace a date's opening windows at `PUT /hours/exceptions/{date}` within the same venue path. A date selects the latest effective weekly revision and then applies its exception, if present. An exception replaces the entire local day, including any overnight spillover. A closed day has no windows.
+
+Weekly entries use ISO weekdays and local minutes. An end earlier than its start rolls forward and is split at midnight, including from Sunday to Monday. Equal endpoints are invalid. End minute 1440 represents midnight at the end of the day. Exception intervals stay within one local date. Adjacent intervals are accepted and overlaps are rejected in application validation and PostgreSQL. A revision applies to the normalized windows for each date starting on its effective date.
+
+Owners may change the IANA timezone before the first calendar record and outside publication or review. Revisions retain their timezone. Weekly hours are wall-clock values. Maintenance takes offset-qualified instants and is stored in UTC. The calendar calculates the day boundary with venue timezone rules, so DST days may span 23 or 25 hours. Slot generation must resolve wall-clock gaps and overlaps when it expands opening windows.
+
+Owners, managers, and operators can add or cancel maintenance closures. A closure covers the venue or one of its courts. Overlaps within the same scope are rejected. A venue-wide closure can overlap a court closure because both apply for their full durations. Cancellation retains the record. Calendar mutations serialize with court inventory gates. The day response returns opening hours and closures separately. Applying them to generated slots and booking claims remains part of availability and booking integration.
+
 ## Implementation verification
 
 PS-036 implements owner applications, draft creation, owner submission, and independent administration review. A customer submits their own application at `POST /api/v1/partner/onboarding` and reads it with `GET` on the same path. A designated administrator adjudicates it at `POST /api/v1/admin/owner-applications/{applicantId}/decisions` with `APPROVE` or `REJECT` and a reason code. Approval grants only `PARTNER`; it creates no memberships on other venues. An administrator must also have a trusted grant in `venue.onboarding_reviewers`. Provision that grant through controlled database administration. The API exposes no grant operation.

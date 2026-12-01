@@ -19,6 +19,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 class PlaySlotApplicationTest {
 
     @org.springframework.test.context.bean.override.mockito.MockitoBean
+    private com.playslot.catalog.application.port.in.VenueScheduleCatalog venueScheduleCatalog;
+
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
     private com.playslot.booking.application.port.in.CourtInventoryGates courtInventoryGates;
 
     @org.springframework.test.context.bean.override.mockito.MockitoBean
