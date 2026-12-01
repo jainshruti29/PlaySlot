@@ -864,6 +864,12 @@ class FlywayMigrationIT {
             String reviewPath = "/api/v1/admin/venues/" + id;
             replacePlatformRole(unrelated.userId(), "PARTNER");
             assertThat(call(client, "GET", privatePath, unrelated.access()).statusCode()).isEqualTo(404);
+            var ownerVenues = call(client, "GET", "/api/v1/partner/venues", owner.access());
+            var outsiderVenues = call(client, "GET", "/api/v1/partner/venues", unrelated.access());
+            assertThat(ownerVenues.statusCode()).isEqualTo(200);
+            assertThat(outsiderVenues.statusCode()).isEqualTo(200);
+            assertThat(ownerVenues.body()).contains(id);
+            assertThat(outsiderVenues.body()).isEqualTo("[]");
             var unapproved = venueCommand(client, "/api/v1/venues", unrelated.access(), "unapproved", draft);
             assertThat(unapproved.statusCode()).isEqualTo(403);
             String unapprovedCode = JsonPath.read(unapproved.body(), "$.code");
@@ -896,7 +902,33 @@ class FlywayMigrationIT {
             verifyVenuePublication(client, owner, unrelated, venueId);
             verifyVenuePhotos(client, owner, reviewer, unrelated, venueId);
             verifyVenueHours(client, owner, unrelated, venueId);
+            verifyChangesRequestedCanBeResubmitted(client, owner, reviewer, venueId);
         }
+    }
+
+    private void verifyChangesRequestedCanBeResubmitted(HttpClient client, SignInFixture owner, SignInFixture reviewer,
+                                                       UUID id) throws Exception {
+        String partner = "/api/v1/partner/venues/" + id;
+        String decisions = "/api/v1/admin/venues/" + id + "/decisions";
+        var profile = call(client, "GET", partner, owner.access());
+        Number version = JsonPath.read(profile.body(), "$.version");
+        var submitted = venueCommand(client, partner + "/lifecycle", owner.access(), "resubmit-review",
+            "{\"action\":\"SUBMIT\",\"expectedVersion\":%d}".formatted(version.longValue()));
+        assertThat(submitted.statusCode()).isEqualTo(200);
+        Number submittedVersion = JsonPath.read(submitted.body(), "$.version");
+        var changed = venueCommand(client, decisions, reviewer.access(), "changes-requested",
+            "{\"action\":\"REQUEST_CHANGES\",\"expectedVersion\":%d,\"reasonCode\":\"UPDATE_ADDRESS\"}"
+                .formatted(submittedVersion.longValue()));
+        assertThat(changed.statusCode()).isEqualTo(200);
+        String state = JsonPath.read(changed.body(), "$.approvalState");
+        assertThat(state).isEqualTo("CHANGES_REQUESTED");
+        assertThat(call(client, "GET", "/api/v1/venues/" + id, null).statusCode()).isEqualTo(404);
+        Number changedVersion = JsonPath.read(changed.body(), "$.version");
+        var resubmitted = venueCommand(client, partner + "/lifecycle", owner.access(), "submit-correction",
+            "{\"action\":\"SUBMIT\",\"expectedVersion\":%d}".formatted(changedVersion.longValue()));
+        assertThat(resubmitted.statusCode()).isEqualTo(200);
+        String resubmittedState = JsonPath.read(resubmitted.body(), "$.approvalState");
+        assertThat(resubmittedState).isEqualTo("IN_REVIEW");
     }
 
     private void verifyVenueHours(HttpClient client, SignInFixture owner, SignInFixture outsider, UUID venueId)
@@ -939,6 +971,11 @@ class FlywayMigrationIT {
         List<?> closedHours = JsonPath.read(closedMonday.body(), "$.hours");
         assertThat(overridden).isTrue();
         assertThat(closedHours).isEmpty();
+        assertThat(profileWrite(client, "PUT", exception, token, """
+            {"closed":false,"intervals":[{"startMinute":60,"endMinute":120},{"startMinute":120,"endMinute":180}]}
+            """).statusCode()).isEqualTo(204);
+        List<?> reopenedHours = JsonPath.read(call(client, "GET", path + "/hours?date=2030-03-11", token).body(), "$.hours");
+        assertThat(reopenedHours).hasSize(2);
 
         String closure = "{\"startsAt\":\"2030-03-11T03:00:00Z\",\"endsAt\":\"2030-03-11T04:00:00Z\",\"reason\":\"Maintenance\"}";
         assertThat(profileWrite(client, "POST", path + "/closures", token,
@@ -965,6 +1002,8 @@ class FlywayMigrationIT {
         String upload = partner + "/media";
         assertThat(photoUpload(client, upload, outsider.access(), "image/png", png).statusCode()).isEqualTo(404);
         assertThat(photoUpload(client, upload, owner.access(), "image/jpeg", png).statusCode()).isEqualTo(415);
+        assertThat(photoUpload(client, upload, owner.access(), "image/png", new byte[] {1, 2, 3}).statusCode())
+            .isEqualTo(415);
         assertThat(photoUpload(client, upload, owner.access(), "image/png", new byte[8 * 1024 * 1024 + 1]).statusCode())
             .isEqualTo(413);
         var photo = photoUpload(client, upload, owner.access(), "image/png", png);
@@ -1308,6 +1347,24 @@ class FlywayMigrationIT {
         entityManager.persist(new VenueEntity(id, "Court Park", address, 13.0, 77.6, java.time.ZoneId.of("Asia/Kolkata"), NOW));
         entityManager.flush();
         return id;
+    }
+
+    @Test
+    @Transactional
+    void postgresRejectsOverlappingWeeklyWindowsAndAcceptsAdjacentWindows() {
+        UUID venueId = createVenue();
+        UUID scheduleId = UUID.randomUUID();
+        jdbc.update("""
+            INSERT INTO catalog.venue_schedules (id, venue_id, revision, effective_from, time_zone)
+            VALUES (?, ?, 1, DATE '2030-03-10', 'Asia/Kolkata')
+            """, scheduleId, venueId);
+        String insert = """
+            INSERT INTO catalog.schedule_windows (schedule_id, iso_weekday, opens_minute, closes_minute)
+            VALUES (?, 1, ?, ?)
+            """;
+        assertThat(jdbc.update(insert, scheduleId, 60, 120)).isEqualTo(1);
+        assertThat(jdbc.update(insert, scheduleId, 120, 180)).isEqualTo(1);
+        rejectedWith("23P01", () -> jdbc.update(insert, scheduleId, 119, 121));
     }
 
     private RefreshSessionEntity createSession(UUID userId) {
