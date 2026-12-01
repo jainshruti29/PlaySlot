@@ -459,6 +459,82 @@ paths:
                     code: "VERSION_CONFLICT"
         "503":
           $ref: "#/components/responses/Unavailable"
+  "/partner/onboarding":
+    post:
+      tags: ["Venues"]
+      operationId: "applyAsVenueOwner"
+      description: "Create or return the caller's owner application. A customer role is required."
+      responses:
+        "202":
+          description: "Application status."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/OwnerApplication"
+        "401":
+          $ref: "#/components/responses/InvalidAccessToken"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    get:
+      tags: ["Venues"]
+      operationId: "getMyOwnerApplication"
+      responses:
+        "200":
+          description: "Application status."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/OwnerApplication"
+        "401":
+          $ref: "#/components/responses/InvalidAccessToken"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  "/admin/owner-applications/{applicantId}/decisions":
+    post:
+      tags: ["Venues"]
+      operationId: "reviewOwnerApplication"
+      description: "Designated administrators decide another account's pending application."
+      parameters:
+        - name: "applicantId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+            format: "uuid"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: "object"
+              required: ["action", "reasonCode"]
+              properties:
+                action:
+                  type: "string"
+                  enum: ["APPROVE", "REJECT"]
+                reasonCode:
+                  $ref: "#/components/schemas/VenueApprovalCommand/properties/reasonCode"
+      responses:
+        "200":
+          description: "Application decision."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/OwnerApplication"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/InvalidAccessToken"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: "Application no longer pending."
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
   "/partner/venues/{venueId}":
     get:
       tags: ["Venues"]
@@ -485,7 +561,7 @@ paths:
     post:
       tags: ["Venues"]
       operationId: "transitionVenue"
-      description: "Owner submission, publication or withdrawal."
+      description: "Owner submission for venue profile review. Publication and withdrawal are planned."
       parameters:
         - $ref: "#/components/parameters/VenueId"
         - $ref: "#/components/parameters/IdempotencyKey"
@@ -1762,6 +1838,16 @@ components:
             type: "string"
             minLength: 1
             maxLength: 160
+    OwnerApplication:
+      type: "object"
+      required: ["applicantId", "status"]
+      properties:
+        applicantId:
+          type: "string"
+          format: "uuid"
+        status:
+          type: "string"
+          enum: ["PENDING", "APPROVED", "REJECTED"]
     VenueLifecycleCommand:
       type: "object"
       required: ["action", "expectedVersion"]
@@ -1769,7 +1855,7 @@ components:
       properties:
         action:
           type: "string"
-          enum: ["SUBMIT", "PUBLISH", "WITHDRAW"]
+          enum: ["SUBMIT"]
         expectedVersion:
           $ref: "#/components/schemas/Venue/properties/version"
     VenueApprovalCommand:
@@ -1779,7 +1865,7 @@ components:
       properties:
         action:
           type: "string"
-          enum: ["APPROVE", "REQUEST_CHANGES", "SUSPEND", "REOPEN"]
+          enum: ["APPROVE", "REQUEST_CHANGES"]
         expectedVersion:
           $ref: "#/components/schemas/Venue/properties/version"
         reasonCode:

@@ -69,6 +69,10 @@ Return scoped, short-lived media preview URLs on private reads when the venue is
 
 ## Implementation verification
 
+PS-036 implements owner applications, draft creation, owner submission, and independent administration review. A customer submits their own application at `POST /api/v1/partner/onboarding` and reads it with `GET` on the same path. A designated administrator adjudicates it at `POST /api/v1/admin/owner-applications/{applicantId}/decisions` with `APPROVE` or `REJECT` and a reason code. Approval grants only `PARTNER`; it creates no memberships on other venues. An administrator must also have a trusted grant in `venue.onboarding_reviewers`. Provision that grant through controlled database administration. The API exposes no grant operation.
+
+Approved partners create a draft and receive its first `OWNER` membership atomically. Owners submit a private draft for profile review, and a reviewer without membership in that venue can approve it or request changes. This slice permits venue-profile review before court setup because the court module is pending. Publication and inventory opening remain deferred and require an eligible court. The review leaves the venue private. Approval and role changes write audit rows in the same transaction, including actor, target, action, UTC timestamp and reason code for decisions. Venue commands use version checks and persist successful responses for idempotent replay.
+
 PS-035 introduces the venue, venue-sport, amenity, venue-amenity, media and membership tables. Hibernate Spatial maps the venue location as a WGS84 geography point. Catalog owns venue-level sport associations. Court-sport eligibility, approval history and lifecycle commands follow in their owning modules. The schema prevents duplicate memberships. Venue creation and ownership changes must enforce the minimum active owner rule transactionally.
 
 - Reject partial coordinates, invalid zones, unknown amenities, another venue's media, and over-limit image collections.

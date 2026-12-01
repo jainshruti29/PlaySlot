@@ -822,11 +822,100 @@ class FlywayMigrationIT {
     }
 
     @Test
+    void ownerApplicationAndVenueApprovalAreAuditedAndRequireIndependentReviewer() throws Exception {
+        try (var client = HttpClient.newHttpClient()) {
+            var owner = registerAndLogin(client);
+            var reviewer = registerAndLogin(client);
+            var unrelated = registerAndLogin(client);
+            String onboarding = "/api/v1/partner/onboarding";
+            String decision = "/api/v1/admin/owner-applications/" + owner.userId() + "/decisions";
+            String approveOwner = "{\"action\":\"APPROVE\",\"reasonCode\":\"IDENTITY_CHECKED\"}";
+            assertAuthFailure(call(client, "POST", onboarding, null), "INVALID_ACCESS_TOKEN");
+            assertThat(call(client, "POST", onboarding, owner.access()).statusCode()).isEqualTo(202);
+            assertThat(call(client, "POST", onboarding, owner.access()).statusCode()).isEqualTo(202);
+            assertForbidden(profileWrite(client, "POST", decision, owner.access(), approveOwner));
+
+            // Even a designated administrator may not review their own application or venue.
+            grantOnboardingReviewer(owner.userId());
+            assertForbidden(profileWrite(client, "POST", decision, owner.access(), approveOwner));
+            replacePlatformRole(reviewer.userId(), "ADMIN");
+            assertForbidden(profileWrite(client, "POST", decision, reviewer.access(), approveOwner));
+            jdbc.update("INSERT INTO venue.onboarding_reviewers (user_id) VALUES (?)", reviewer.userId());
+            var approved = profileWrite(client, "POST", decision, reviewer.access(), approveOwner);
+            assertThat(approved.statusCode()).isEqualTo(200);
+            String status = JsonPath.read(approved.body(), "$.status");
+            assertThat(status).isEqualTo("APPROVED");
+            assertThat(profileWrite(client, "POST", decision, reviewer.access(), approveOwner).statusCode()).isEqualTo(409);
+            assertThat(jdbc.queryForList("SELECT role_code FROM identity.user_roles WHERE user_id = ? ORDER BY role_code",
+                String.class, owner.userId())).containsExactly("ADMIN", "CUSTOMER", "PARTNER");
+
+            String draft = """
+                {"name":"Court Park","address":{"line1":"1 Court Road","locality":"Bengaluru","region":"Karnataka",
+                "postalCode":"560001","countryCode":"IN"},"latitude":13.0,"longitude":77.6,"venueTimeZone":"Asia/Kolkata"}
+                """;
+            var created = venueCommand(client, "/api/v1/venues", owner.access(), "draft-1", draft);
+            assertThat(created.statusCode()).isEqualTo(201);
+            assertThat(venueCommand(client, "/api/v1/venues", owner.access(), "draft-1", draft).body()).isEqualTo(created.body());
+            assertThat(venueCommand(client, "/api/v1/venues", owner.access(), "draft-1",
+                draft.replace("Court Park", "Another Venue")).statusCode()).isEqualTo(409);
+            String id = JsonPath.read(created.body(), "$.venueId");
+            UUID venueId = UUID.fromString(id);
+            String privatePath = "/api/v1/partner/venues/" + id;
+            String reviewPath = "/api/v1/admin/venues/" + id;
+            replacePlatformRole(unrelated.userId(), "PARTNER");
+            assertThat(call(client, "GET", privatePath, unrelated.access()).statusCode()).isEqualTo(404);
+            var unapproved = venueCommand(client, "/api/v1/venues", unrelated.access(), "unapproved", draft);
+            assertThat(unapproved.statusCode()).isEqualTo(403);
+            String unapprovedCode = JsonPath.read(unapproved.body(), "$.code");
+            assertThat(unapprovedCode).isEqualTo("PARTNER_APPROVAL_REQUIRED");
+            assertThat(call(client, "GET", privatePath, owner.access()).statusCode()).isEqualTo(200);
+            var submitted = venueCommand(client, privatePath + "/lifecycle", owner.access(), "submit-1",
+                "{\"action\":\"SUBMIT\",\"expectedVersion\":0}");
+            assertThat(submitted.statusCode()).isEqualTo(200);
+            String inReview = JsonPath.read(submitted.body(), "$.approvalState");
+            assertThat(inReview).isEqualTo("IN_REVIEW");
+            assertThat(call(client, "GET", reviewPath, reviewer.access()).statusCode()).isEqualTo(200);
+            String approveVenue = "{\"action\":\"APPROVE\",\"expectedVersion\":1,\"reasonCode\":\"PROFILE_CHECKED\"}";
+            assertForbidden(venueCommand(client, reviewPath + "/decisions", owner.access(), "cannot-self", approveVenue));
+            assertThat(venueCommand(client, reviewPath + "/decisions", reviewer.access(), "stale",
+                approveVenue.replace(":1", ":0")).statusCode()).isEqualTo(409);
+            var reviewed = venueCommand(client, reviewPath + "/decisions", reviewer.access(), "review-1", approveVenue);
+            assertThat(reviewed.statusCode()).isEqualTo(200);
+            String state = JsonPath.read(reviewed.body(), "$.approvalState");
+            String publication = JsonPath.read(reviewed.body(), "$.publicationState");
+            assertThat(state).isEqualTo("APPROVED");
+            assertThat(publication).isEqualTo("DRAFT");
+            assertThat(venueCommand(client, reviewPath + "/decisions", reviewer.access(), "review-1", approveVenue).body())
+                .isEqualTo(reviewed.body());
+            assertThat(jdbc.queryForList("SELECT action FROM venue.onboarding_audit WHERE applicant_id = ? ORDER BY id",
+                String.class, owner.userId())).containsExactly("OWNER_APPLIED", "OWNER_APPROVED");
+            assertThat(jdbc.queryForList("SELECT action FROM venue.onboarding_audit WHERE venue_id = ? ORDER BY id",
+                String.class, venueId)).containsExactly("VENUE_CREATED", "VENUE_SUBMITTED", "VENUE_APPROVED");
+            assertThat(jdbc.queryForObject("SELECT actor_id FROM venue.onboarding_audit "
+                + "WHERE venue_id = ? AND action = 'VENUE_APPROVED'", UUID.class, venueId)).isEqualTo(reviewer.userId());
+        }
+    }
+
+    private void grantOnboardingReviewer(UUID userId) {
+        jdbc.update("INSERT INTO identity.user_roles (user_id, role_code, created_at, updated_at) VALUES (?, 'ADMIN', now(), now())",
+            userId);
+        jdbc.update("INSERT INTO venue.onboarding_reviewers (user_id) VALUES (?)", userId);
+    }
+
+    private HttpResponse<String> venueCommand(HttpClient client, String path, String token, String key, String body)
+        throws Exception {
+        var request = HttpRequest.newBuilder(uri(path)).header("Content-Type", "application/json")
+            .header("Authorization", "Bearer " + token).header("Idempotency-Key", key)
+            .POST(HttpRequest.BodyPublishers.ofString(body)).build();
+        return client.send(request, HttpResponse.BodyHandlers.ofString());
+    }
+
+    @Test
     void appliesMigrationsAndEnablesExtensionsOnCleanPostgresql() {
         assertThat(jdbc.queryForList("""
             SELECT version FROM flyway.flyway_schema_history
             WHERE success AND version IS NOT NULL ORDER BY installed_rank
-            """, String.class)).startsWith("1", "2", "3", "4", "5", "6", "7");
+            """, String.class)).startsWith("1", "2", "3", "4", "5", "6", "7", "8");
         assertThat(jdbc.queryForList("""
             SELECT extname FROM pg_extension WHERE extname IN ('postgis', 'btree_gist')
             """, String.class)).containsExactlyInAnyOrder("postgis", "btree_gist");

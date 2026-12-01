@@ -7,6 +7,7 @@ import java.util.Objects;
 import java.util.stream.Stream;
 
 import com.playslot.shared.api.ApiProblemException;
+import com.playslot.venue.application.port.in.OwnerOnboarding;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.TypeMismatchException;
@@ -40,6 +41,23 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
     @ExceptionHandler(ApiProblemException.class)
     ResponseEntity<Object> handleApiProblem(ApiProblemException exception, WebRequest request) {
         return handleExceptionInternal(exception, null, HttpHeaders.EMPTY, exception.status(), request);
+    }
+
+    @ExceptionHandler(OwnerOnboarding.Rejected.class)
+    ResponseEntity<Object> handleOnboarding(OwnerOnboarding.Rejected exception, WebRequest request) {
+        ApiProblemException problem = switch (exception.failure()) {
+            case FORBIDDEN -> new ApiProblemException(HttpStatus.FORBIDDEN, "FORBIDDEN", "The request is not permitted.");
+            case MISSING -> new ApiProblemException(HttpStatus.NOT_FOUND, "RESOURCE_NOT_FOUND", "The resource was not found.");
+            case PARTNER_APPROVAL_REQUIRED -> new ApiProblemException(HttpStatus.FORBIDDEN, "PARTNER_APPROVAL_REQUIRED",
+                "An approved partner application is required.");
+            case STATE_CONFLICT -> new ApiProblemException(HttpStatus.CONFLICT, "VENUE_TRANSITION_INVALID",
+                "The requested transition is unavailable in the current state.");
+            case VERSION_CONFLICT -> new ApiProblemException(HttpStatus.CONFLICT, "VERSION_CONFLICT", "The venue version has changed.");
+            case IDEMPOTENCY_MISMATCH -> new ApiProblemException(HttpStatus.CONFLICT, "IDEMPOTENCY_MISMATCH",
+                "The idempotency key was used for another request.");
+            case INVALID_AMENITY -> new ApiProblemException(HttpStatus.BAD_REQUEST, "VALIDATION_ERROR", "Use active amenity codes.");
+        };
+        return handleApiProblem(problem, request);
     }
 
     @ExceptionHandler(Exception.class)
