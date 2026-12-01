@@ -22,8 +22,6 @@ function authError(error: unknown) {
       return 'Check your email and password and try again.';
     case 'INVALID_CHALLENGE':
       return 'This code could not be accepted. Request a new code if it has expired.';
-    case 'ACCOUNT_EXISTS':
-      return 'This email already has an account. Sign in or reset your password.';
     case 'VALIDATION_ERROR':
       return 'Check the information you entered and try again.';
     default:
@@ -87,7 +85,7 @@ export default function AuthPage({ mode }: { mode: AuthMode }) {
         await authApi.register(address, password);
         navigate('/login', {
           replace: true,
-          state: { message: 'Account created. Sign in to continue.' },
+          state: { message: 'You can now try signing in or reset your password.' },
         });
       } else if (!confirming) {
         await authApi.requestCode(flow, address);

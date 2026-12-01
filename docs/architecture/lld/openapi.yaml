@@ -41,31 +41,16 @@ paths:
                   minLength: 15
                   maxLength: 128
       responses:
-        "201":
-          description: "Customer account created."
+        "202":
+          description: "Registration request accepted. New and existing emails receive the same empty response."
           headers:
             Cache-Control:
               required: true
               schema:
                 type: "string"
                 const: "no-store"
-          content:
-            "application/json":
-              schema:
-                type: "object"
-                required: ["status"]
-                properties:
-                  status:
-                    type: "string"
-                    const: "REGISTERED"
         "400":
           $ref: "#/components/responses/ValidationError"
-        "409":
-          description: "The normalized email is already registered. Problem code ACCOUNT_EXISTS."
-          content:
-            "application/problem+json":
-              schema:
-                $ref: "#/components/schemas/Problem"
   "/auth/login":
     post:
       tags: ["Identity"]

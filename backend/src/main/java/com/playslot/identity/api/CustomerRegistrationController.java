@@ -1,14 +1,12 @@
 package com.playslot.identity.api;
 
 import com.playslot.identity.application.port.in.RegisterCustomer;
-import com.playslot.shared.api.ApiProblemException;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import org.springframework.http.CacheControl;
-import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -25,13 +23,9 @@ class CustomerRegistrationController {
     }
 
     @PostMapping(path = "/api/v1/auth/register", consumes = MediaType.APPLICATION_JSON_VALUE)
-    ResponseEntity<RegistrationResponse> register(@Valid @RequestBody RegistrationRequest request) {
-        if (!registration.register(request.email(), request.password())) {
-            throw new ApiProblemException(HttpStatus.CONFLICT, "ACCOUNT_EXISTS",
-                "An account already exists for this email address.");
-        }
-        return ResponseEntity.status(HttpStatus.CREATED).cacheControl(CacheControl.noStore())
-            .body(new RegistrationResponse("REGISTERED"));
+    ResponseEntity<Void> register(@Valid @RequestBody RegistrationRequest request) {
+        registration.register(request.email(), request.password());
+        return ResponseEntity.accepted().cacheControl(CacheControl.noStore()).build();
     }
 
     record RegistrationRequest(
@@ -48,5 +42,4 @@ class CustomerRegistrationController {
         }
     }
 
-    record RegistrationResponse(String status) {}
 }

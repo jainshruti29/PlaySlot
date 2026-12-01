@@ -88,9 +88,7 @@ export const authApi = {
       method: 'POST',
       timeoutMs: 15_000,
       body: { email, password },
-      decode: (value) => {
-        if (record(value).status !== 'REGISTERED') throw new Error('Expected registration status.');
-      },
+      decode: empty,
     }),
   requestCode: (flow: Challenge, email: string) =>
     apiClient.request(`/auth/${flow}/request`, {

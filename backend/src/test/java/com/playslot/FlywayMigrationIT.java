@@ -293,6 +293,42 @@ class FlywayMigrationIT {
     }
 
     @Test
+    void malformedCredentialsFailClosedAndTokenRolesCannotElevatePrivileges() throws Exception {
+        try (var client = HttpClient.newHttpClient()) {
+            var account = registerAndLogin(client);
+            var other = registerAndLogin(client);
+            UUID sessionId = sessions.findByUserId(account.userId()).getFirst().id();
+            for (String malformed : List.of("malformed", "a.b.c", "e30.e30.invalid")) {
+                assertAuthFailure(me(client, malformed), "INVALID_ACCESS_TOKEN");
+                assertAuthFailure(refresh(client, malformed), "INVALID_CREDENTIALS");
+            }
+            String roleClaim = signed(signingKey, account.userId(), sessionId, Instant.now(),
+                claims -> claims.claim("roles", List.of("ADMIN", "PARTNER")));
+            var profile = me(client, roleClaim);
+            assertThat(profile.statusCode()).isEqualTo(200);
+            List<String> roles = JsonPath.read(profile.body(), "$.platformRoles");
+            assertThat(roles).containsExactly("CUSTOMER");
+            assertForbidden(call(client, "GET", "/api/v1/admin/authorization-check", roleClaim));
+            String mismatchedSubject = signed(signingKey, other.userId(), sessionId, Instant.now(), claims -> {});
+            assertAuthFailure(me(client, mismatchedSubject), "INVALID_ACCESS_TOKEN");
+        }
+    }
+
+    @Test
+    void passwordResetRequestDoesNotDiscloseWhetherAnAccountExists() throws Exception {
+        try (var client = HttpClient.newHttpClient()) {
+            var account = registerAndLogin(client);
+            var known = requestChallenge(client, "password-reset", account.email());
+            var unknown = requestChallenge(client, "password-reset", UUID.randomUUID() + "@example.test");
+            assertThat(known.statusCode()).isEqualTo(202);
+            assertThat(unknown.statusCode()).isEqualTo(known.statusCode());
+            assertThat(unknown.body()).isEqualTo(known.body()).isEmpty();
+            assertThat(known.headers().firstValue("Cache-Control")).contains("no-store");
+            assertThat(unknown.headers().firstValue("Cache-Control")).isEqualTo(known.headers().firstValue("Cache-Control"));
+        }
+    }
+
+    @Test
     void rotatesRefreshTokenAndCommitsRevocationOnReplay() throws Exception {
         try (var client = HttpClient.newHttpClient()) {
             var first = registerAndLogin(client);
@@ -451,7 +487,7 @@ class FlywayMigrationIT {
         var registered = client.send(registrationRequest("""
             {"email":"%s","password":"%s"}
             """.formatted(email, LOGIN_PASSWORD)), HttpResponse.BodyHandlers.ofString());
-        assertThat(registered.statusCode()).isEqualTo(201);
+        assertThat(registered.statusCode()).isEqualTo(202);
         var login = login(client, " " + email.toUpperCase(java.util.Locale.ROOT) + " ", LOGIN_PASSWORD);
         assertThat(login.statusCode()).isEqualTo(200);
         return new SignInFixture(email, users.findByEmail(email).orElseThrow().id(), login);
@@ -516,16 +552,16 @@ class FlywayMigrationIT {
                 {"email":"%s","password":"%s"}
                 """.formatted(email, password)), HttpResponse.BodyHandlers.ofString());
             var results = java.util.List.of(first.get(), second.get());
-            assertThat(results).extracting(HttpResponse::statusCode).containsExactlyInAnyOrder(201, 409);
+            assertThat(results).extracting(HttpResponse::statusCode).containsExactly(202, 202);
             for (var response : results) {
-                assertThat(response.body()).doesNotContain(password, email, "passwordHash", "accessToken");
-                if (response.statusCode() == 201) {
-                    assertThat(response.body()).isEqualTo("{\"status\":\"REGISTERED\"}");
-                    assertThat(response.headers().firstValue("Cache-Control")).contains("no-store");
-                } else {
-                    assertThat(response.body()).contains("ACCOUNT_EXISTS");
-                }
+                assertThat(response.body()).isEmpty();
+                assertThat(response.headers().firstValue("Cache-Control")).contains("no-store");
             }
+            var duplicate = client.send(registrationRequest("""
+                {"email":"%s","password":"different test fixture password","role":"ADMIN"}
+                """.formatted(email)), HttpResponse.BodyHandlers.ofString());
+            assertThat(duplicate.statusCode()).isEqualTo(202);
+            assertThat(duplicate.body()).isEmpty();
         }
         var account = users.findByEmail(email).orElseThrow();
         assertThat(account.status()).isEqualTo(UserEntity.Status.ACTIVE);
