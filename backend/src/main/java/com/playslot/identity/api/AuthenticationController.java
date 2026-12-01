@@ -1,10 +1,10 @@
 package com.playslot.identity.api;
 
-import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
 import com.playslot.identity.application.port.in.AuthenticateAccount;
+import com.playslot.identity.application.port.in.ReadAccountProfile;
 import com.playslot.shared.api.ApiProblemException;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Email;
@@ -15,7 +15,6 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
-import org.springframework.security.core.GrantedAuthority;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -27,9 +26,11 @@ import org.springframework.web.bind.annotation.RestController;
 class AuthenticationController {
 
     private final AuthenticateAccount authentication;
+    private final ReadAccountProfile profiles;
 
-    AuthenticationController(AuthenticateAccount authentication) {
+    AuthenticationController(AuthenticateAccount authentication, ReadAccountProfile profiles) {
         this.authentication = authentication;
+        this.profiles = profiles;
     }
 
     @PostMapping(path = "/auth/login", consumes = MediaType.APPLICATION_JSON_VALUE)
@@ -49,12 +50,9 @@ class AuthenticationController {
     }
 
     @GetMapping("/me")
-    ResponseEntity<AccountView> me(Authentication principal) {
-        var roles = principal.getAuthorities().stream().map(GrantedAuthority::getAuthority)
-            .filter(authority -> authority.startsWith("ROLE_"))
-            .map(authority -> authority.substring("ROLE_".length())).sorted().toList();
+    ResponseEntity<ReadAccountProfile.View> me(Authentication principal) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-            .body(new AccountView(UUID.fromString(principal.getName()), roles));
+            .body(profiles.read(UUID.fromString(principal.getName())));
     }
 
     private static ResponseEntity<TokenResponse> tokenResponse(Optional<AuthenticateAccount.Tokens> result) {
@@ -81,5 +79,4 @@ class AuthenticationController {
         @Override public String toString() { return "TokenResponse[redacted]"; }
     }
 
-    record AccountView(UUID accountId, List<String> platformRoles) {}
 }

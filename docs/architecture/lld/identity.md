@@ -44,6 +44,12 @@ Identity resolves platform permissions through `role_permissions`. Venue Partner
 
 An owner can grant or revoke manager and operator memberships within their venue. Owner transfers and administrator grants require separate controlled workflows. They cannot be granted by self-service, and ordinary membership updates must preserve at least one active owner. Treat missing membership or a resource in another venue as `404`. Return `403` when the caller lacks a required capability for a resource already in scope. Unauthenticated private calls receive `401`. Log privileged decisions with actor, target, result, and correlation ID. Keep personal data out of diagnostic logs.
 
+### PS-028 implementation
+
+Spring Security loads current platform roles from PostgreSQL for each authenticated request. Customer booking and payment writes require `CUSTOMER`, venue operations require `PARTNER`, cancellation admits either role, and the admin namespace requires `ADMIN`. These route checks are prerequisites for the owning module's authorization decision. Unknown routes outside the configured policies are denied by default.
+
+The implemented `GET /api/v1/me` delegates to a method-secured profile reader that compares the account ID with the JWT subject. Customer-owned operations must compare the subject with the owning account from the authoritative resource record. Owner-only venue operations require `PARTNER` plus active ownership of the target venue. Resolve ownership from the venue membership record, apply the existing `404` visibility policy, and repeat the ownership check inside the write transaction. Administrator access requires an explicit admin capability for the operation. Booking, venue membership and administration handlers remain pending, and integration tests use test-only handlers and ownership fixtures to exercise their authorization gates. [Spring Security method authorization](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html)
+
 ## Authentication and token lifecycle
 
 Customer registration uses `POST /api/v1/auth/register` with a JSON `email` and `password`. The email is trimmed and stored in lowercase. Passwords must contain 15–128 Unicode characters and are hashed as supplied using salted, versioned PBKDF2-HMAC-SHA256 with 600,000 iterations. A single PostgreSQL statement creates the active account and its `CUSTOMER` grant.

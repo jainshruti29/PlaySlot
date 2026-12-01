@@ -11,6 +11,8 @@ import java.sql.SQLException;
 import java.time.Instant;
 import java.util.UUID;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
@@ -33,11 +35,16 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.test.context.TestComponent;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.core.NestedExceptionUtils;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
 import org.springframework.security.oauth2.jwt.JwsHeader;
 import org.springframework.security.oauth2.jwt.JwtClaimsSet;
@@ -46,11 +53,17 @@ import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RestController;
 
+import com.playslot.identity.application.port.in.ReadAccountProfile;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = "server.address=127.0.0.1")
+@Import(FlywayMigrationIT.AuthorizationTestEndpoints.class)
 class FlywayMigrationIT {
 
     private static final Instant NOW = Instant.parse("2030-01-01T00:00:00Z");
@@ -100,7 +113,117 @@ class FlywayMigrationIT {
     @Autowired private RefreshTokenRepository tokens;
     @Autowired private PasswordEncoder passwords;
     @Autowired private SecretKey signingKey;
+    @Autowired private OwnershipFixtures ownership;
     @LocalServerPort private int port;
+
+    @Test
+    void checksEndpointRolesAndMethodOwnershipUsingLiveGrants() throws Exception {
+        try (var client = HttpClient.newHttpClient()) {
+            var customer = registerAndLogin(client);
+            var owner = registerAndLogin(client);
+            var admin = registerAndLogin(client);
+            replacePlatformRole(owner.userId(), "PARTNER");
+            replacePlatformRole(admin.userId(), "ADMIN");
+            UUID booking = UUID.randomUUID();
+            UUID venue = UUID.randomUUID();
+            ownership.assign(booking, customer.userId());
+            ownership.assign(venue, owner.userId());
+            String payment = "/api/v1/bookings/" + booking + "/payment-orders";
+            String courts = "/api/v1/venues/" + venue + "/courts";
+            String administration = "/api/v1/admin/authorization-check";
+
+            assertAuthFailure(call(client, "POST", payment, null), "INVALID_ACCESS_TOKEN");
+            assertAuthFailure(call(client, "POST", courts, null), "INVALID_ACCESS_TOKEN");
+            assertAuthFailure(call(client, "GET", administration, null), "INVALID_ACCESS_TOKEN");
+            assertThat(call(client, "POST", payment, customer.access()).statusCode()).isEqualTo(200);
+            assertThat(call(client, "POST", courts, owner.access()).statusCode()).isEqualTo(200);
+            assertThat(call(client, "GET", administration, admin.access()).statusCode()).isEqualTo(200);
+
+            assertForbidden(call(client, "POST", courts, customer.access()));
+            assertForbidden(call(client, "GET", administration, owner.access()));
+            assertForbidden(call(client, "POST", payment, admin.access()));
+            ownership.assign(booking, owner.userId());
+            ownership.assign(venue, admin.userId());
+            assertForbidden(call(client, "POST", payment, customer.access()));
+            assertForbidden(call(client, "POST", courts, owner.access()));
+            ownership.assign(venue, owner.userId());
+            jdbc.update("UPDATE identity.user_roles SET revoked_at = now(), updated_at = now() "
+                + "WHERE user_id = ? AND role_code = 'PARTNER'", owner.userId());
+            assertForbidden(call(client, "POST", courts, owner.access()));
+        }
+    }
+
+    @Test
+    void profileMethodRejectsASecondAccountsId() throws Exception {
+        try (var client = HttpClient.newHttpClient()) {
+            var account = registerAndLogin(client);
+            String own = "/api/v1/admin/profile-check/" + account.userId();
+            String other = "/api/v1/admin/profile-check/" + UUID.randomUUID();
+            replacePlatformRole(account.userId(), "ADMIN");
+            assertThat(call(client, "GET", own, account.access()).statusCode()).isEqualTo(200);
+            assertForbidden(call(client, "GET", other, account.access()));
+        }
+    }
+
+    private void replacePlatformRole(UUID userId, String role) {
+        jdbc.update("DELETE FROM identity.user_roles WHERE user_id = ?", userId);
+        jdbc.update("INSERT INTO identity.user_roles (user_id, role_code, created_at, updated_at) "
+            + "VALUES (?, ?, now(), now())", userId, role);
+    }
+
+    private HttpResponse<String> call(HttpClient client, String method, String path, String token) throws Exception {
+        var request = HttpRequest.newBuilder(uri(path)).method(method, HttpRequest.BodyPublishers.noBody());
+        if (token != null) {
+            request.header("Authorization", "Bearer " + token);
+        }
+        return client.send(request.build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private static void assertForbidden(HttpResponse<String> response) {
+        assertThat(response.statusCode()).isEqualTo(403);
+        String code = JsonPath.read(response.body(), "$.code");
+        assertThat(code).isEqualTo("FORBIDDEN");
+    }
+
+    @TestConfiguration(proxyBeanMethods = false)
+    static class AuthorizationTestEndpoints {
+        @Bean OwnershipFixtures ownershipFixtures() { return new OwnershipFixtures(); }
+
+        @Bean RoleProtectedEndpoints roleProtectedEndpoints(ReadAccountProfile profiles) {
+            return new RoleProtectedEndpoints(profiles);
+        }
+    }
+
+    static class OwnershipFixtures {
+        private final Map<UUID, UUID> owners = new ConcurrentHashMap<>();
+
+        void assign(UUID resourceId, UUID accountId) { owners.put(resourceId, accountId); }
+
+        public UUID owner(UUID resourceId) { return owners.get(resourceId); }
+    }
+
+    @TestComponent
+    @RestController
+    static class RoleProtectedEndpoints {
+        private final ReadAccountProfile profiles;
+
+        RoleProtectedEndpoints(ReadAccountProfile profiles) { this.profiles = profiles; }
+
+        @PostMapping("/api/v1/bookings/{id}/payment-orders")
+        @PreAuthorize("@resourceAccess.isCustomerOwner(authentication, @ownershipFixtures.owner(#id))")
+        public void payment(@PathVariable UUID id) {}
+
+        @PostMapping("/api/v1/venues/{id}/courts")
+        @PreAuthorize("@resourceAccess.isVenueOwner(authentication, @ownershipFixtures.owner(#id))")
+        public void courts(@PathVariable UUID id) {}
+
+        @GetMapping("/api/v1/admin/authorization-check")
+        @PreAuthorize("@resourceAccess.isAdministrator(authentication)")
+        public void admin() {}
+
+        @GetMapping("/api/v1/admin/profile-check/{id}")
+        public ReadAccountProfile.View profile(@PathVariable UUID id) { return profiles.read(id); }
+    }
 
     @Test
     void logsInAndReturnsOwnProfileWithCurrentRoleGrants() throws Exception {

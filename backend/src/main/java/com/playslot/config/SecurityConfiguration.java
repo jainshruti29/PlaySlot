@@ -13,6 +13,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -30,6 +31,7 @@ import org.springframework.security.web.util.matcher.OrRequestMatcher;
 import org.springframework.web.servlet.HandlerExceptionResolver;
 
 @Configuration(proxyBeanMethods = false)
+@EnableMethodSecurity
 class SecurityConfiguration {
 
     @Bean
@@ -88,6 +90,15 @@ class SecurityConfiguration {
                 .requestMatchers(HttpMethod.GET, "/actuator/health").permitAll()
                 .requestMatchers(authRequests).permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/v1/me").authenticated()
+                .requestMatchers(HttpMethod.POST, "/api/v1/booking-quotes", "/api/v1/bookings",
+                    "/api/v1/bookings/{bookingId}/payment-orders").hasRole("CUSTOMER")
+                .requestMatchers(HttpMethod.POST, "/api/v1/bookings/{bookingId}/cancellations")
+                    .hasAnyRole("CUSTOMER", "PARTNER")
+                .requestMatchers(HttpMethod.POST, "/api/v1/venues", "/api/v1/venues/{venueId}/courts",
+                    "/api/v1/courts/{courtId}/maintenance-blocks", "/api/v1/courts/{courtId}/walk-ins").hasRole("PARTNER")
+                .requestMatchers(HttpMethod.PATCH, "/api/v1/venues/{venueId}",
+                    "/api/v1/venues/{venueId}/courts/{courtId}").hasRole("PARTNER")
+                .requestMatchers("/api/v1/admin/**").hasRole("ADMIN")
                 .anyRequest().denyAll())
             .build();
     }
