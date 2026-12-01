@@ -51,6 +51,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 @Import(ApiConventionsTest.Fixtures.class)
 class ApiConventionsTest {
 
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
+    private com.playslot.identity.application.port.out.CustomerAccounts accounts;
+
     private static final String CORRELATION_HEADER = "X-Correlation-ID";
     private static final String CORRELATION_ID = "ac1d0210-1760-4e5c-92c4-555b88e6d7f5";
     private static final Instant AS_OF = Instant.parse("2030-01-01T05:00:00Z");

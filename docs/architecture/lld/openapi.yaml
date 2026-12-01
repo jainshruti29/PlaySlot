@@ -17,6 +17,55 @@ tags:
   - name: "Payments"
   - name: "Notifications"
 paths:
+  "/auth/register":
+    post:
+      tags: ["Identity"]
+      operationId: "registerCustomer"
+      description: "Create an active customer account. The server trims and lowercases the ASCII email."
+      security: []
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: "object"
+              required: ["email", "password"]
+              properties:
+                email:
+                  type: "string"
+                  description: "Email address with at most 254 characters after trimming."
+                password:
+                  type: "string"
+                  format: "password"
+                  writeOnly: true
+                  minLength: 15
+                  maxLength: 128
+      responses:
+        "201":
+          description: "Customer account created."
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: "string"
+                const: "no-store"
+          content:
+            "application/json":
+              schema:
+                type: "object"
+                required: ["status"]
+                properties:
+                  status:
+                    type: "string"
+                    const: "REGISTERED"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "409":
+          description: "The normalized email is already registered. Problem code ACCOUNT_EXISTS."
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
   "/auth/login":
     post:
       tags: ["Identity"]

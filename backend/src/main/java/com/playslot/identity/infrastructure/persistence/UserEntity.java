@@ -1,9 +1,9 @@
 package com.playslot.identity.infrastructure.persistence;
 
 import java.time.Instant;
-import java.util.Locale;
 import java.util.UUID;
 
+import com.playslot.identity.domain.AccountEmail;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -40,15 +40,11 @@ public class UserEntity {
 
     public UserEntity(UUID id, String email, String passwordHash, Status status, Instant now) {
         this.id = id;
-        this.emailNormalized = normalizeEmail(email);
+        this.emailNormalized = AccountEmail.normalize(email);
         this.passwordHash = passwordHash;
         this.status = status;
         this.createdAt = now;
         this.updatedAt = now;
-    }
-
-    static String normalizeEmail(String email) {
-        return email.strip().toLowerCase(Locale.ROOT);
     }
 
     public UUID id() { return id; }

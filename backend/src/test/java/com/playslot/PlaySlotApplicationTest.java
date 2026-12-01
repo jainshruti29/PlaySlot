@@ -18,6 +18,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 })
 class PlaySlotApplicationTest {
 
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
+    private com.playslot.identity.application.port.out.CustomerAccounts accounts;
+
     @LocalServerPort
     private int port;
 

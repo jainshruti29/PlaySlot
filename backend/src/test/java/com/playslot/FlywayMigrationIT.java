@@ -1,5 +1,9 @@
 package com.playslot;
 
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.time.Instant;
@@ -20,9 +24,11 @@ import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.core.NestedExceptionUtils;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.annotation.Transactional;
@@ -30,7 +36,7 @@ import org.springframework.transaction.annotation.Transactional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-@SpringBootTest
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = "server.address=127.0.0.1")
 class FlywayMigrationIT {
 
     private static final Instant NOW = Instant.parse("2030-01-01T00:00:00Z");
@@ -77,6 +83,67 @@ class FlywayMigrationIT {
     @Autowired private UserRoleRepository grants;
     @Autowired private RefreshSessionRepository sessions;
     @Autowired private RefreshTokenRepository tokens;
+    @Autowired private PasswordEncoder passwords;
+    @LocalServerPort private int port;
+
+    @Test
+    void concurrentRegistrationCreatesOneCustomerAndReturnsSafeResponses() throws Exception {
+        String email = "concurrent@example.test";
+        String password = "test-only long password";
+        try (HttpClient client = HttpClient.newHttpClient()) {
+            var first = client.sendAsync(registrationRequest("""
+                {"email":" Concurrent@Example.Test ","password":"%s","role":"ADMIN"}
+                """.formatted(password)), HttpResponse.BodyHandlers.ofString());
+            var second = client.sendAsync(registrationRequest("""
+                {"email":"%s","password":"%s"}
+                """.formatted(email, password)), HttpResponse.BodyHandlers.ofString());
+            var results = java.util.List.of(first.get(), second.get());
+            assertThat(results).extracting(HttpResponse::statusCode).containsExactlyInAnyOrder(201, 409);
+            for (var response : results) {
+                assertThat(response.body()).doesNotContain(password, email, "passwordHash", "accessToken");
+                if (response.statusCode() == 201) {
+                    assertThat(response.body()).isEqualTo("{\"status\":\"REGISTERED\"}");
+                    assertThat(response.headers().firstValue("Cache-Control")).contains("no-store");
+                } else {
+                    assertThat(response.body()).contains("ACCOUNT_EXISTS");
+                }
+            }
+        }
+        var account = users.findByEmail(email).orElseThrow();
+        assertThat(account.status()).isEqualTo(UserEntity.Status.ACTIVE);
+        assertThat(account.passwordHash()).startsWith("{pbkdf2-sha256-v1}").doesNotContain(password);
+        assertThat(passwords.matches(password, account.passwordHash())).isTrue();
+        assertThat(passwords.matches("different password", account.passwordHash())).isFalse();
+        assertThat(passwords.encode(password)).isNotEqualTo(account.passwordHash());
+        assertThat(grants.findByIdUserIdAndRevokedAtIsNull(account.id()))
+            .extracting(grant -> grant.id().roleCode()).containsExactly(RoleEntity.Code.CUSTOMER);
+    }
+
+    @Test
+    void rejectsInvalidRegistrationWithoutPersistingAnAccount() throws Exception {
+        try (HttpClient client = HttpClient.newHttpClient()) {
+            for (String payload : java.util.List.of(
+                "{\"email\":\"invalid-email\",\"password\":\"test-only long password\"}",
+                "{\"email\":\"invalid@example.test\",\"password\":\"short\"}",
+                "{\"email\":\"invalid@example.test\"}",
+                "{\"email\":\"invalid@example.test\",\"password\":\"" + "a".repeat(129) + "\"}"
+            )) {
+                var response = client.send(registrationRequest(payload), HttpResponse.BodyHandlers.ofString());
+                assertThat(response.statusCode()).isEqualTo(400);
+                assertThat(response.body()).contains("VALIDATION_ERROR")
+                    .doesNotContain("test-only long password", "invalid@example.test", "short");
+            }
+        }
+        assertThat(users.findByEmail("invalid@example.test")).isEmpty();
+    }
+
+    private HttpRequest registrationRequest(String json) {
+        return HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/v1/auth/register"))
+            .timeout(java.time.Duration.ofSeconds(15))
+            .header("Content-Type", "application/json")
+            .POST(HttpRequest.BodyPublishers.ofString(json))
+            .build();
+    }
 
     @Test
     void appliesMigrationsAndEnablesExtensionsOnCleanPostgresql() {

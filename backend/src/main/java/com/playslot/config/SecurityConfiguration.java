@@ -1,5 +1,7 @@
 package com.playslot.config;
 
+import java.util.Map;
+
 import com.playslot.shared.api.ApiProblemException;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Bean;
@@ -9,12 +11,23 @@ import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.crypto.password.DelegatingPasswordEncoder;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.crypto.password.Pbkdf2PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
 import org.springframework.web.servlet.HandlerExceptionResolver;
 
 @Configuration(proxyBeanMethods = false)
 class SecurityConfiguration {
+
+    @Bean
+    PasswordEncoder passwordEncoder() {
+        String version = "pbkdf2-sha256-v1";
+        var encoder = new Pbkdf2PasswordEncoder("", 16, 600_000,
+            Pbkdf2PasswordEncoder.SecretKeyFactoryAlgorithm.PBKDF2WithHmacSHA256);
+        return new DelegatingPasswordEncoder(version, Map.of(version, encoder));
+    }
 
     @Bean
     SecurityFilterChain webSecurity(
@@ -39,6 +52,7 @@ class SecurityConfiguration {
                     resolver.resolveException(request, response, null, forbidden())))
             .authorizeHttpRequests(requests -> requests
                 .requestMatchers(HttpMethod.GET, "/actuator/health").permitAll()
+                .requestMatchers(HttpMethod.POST, "/api/v1/auth/register").permitAll()
                 .anyRequest().denyAll())
             .build();
     }
