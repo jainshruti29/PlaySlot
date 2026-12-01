@@ -4,7 +4,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 import com.playslot.identity.application.port.in.AuthenticateAccount;
-import com.playslot.identity.application.port.in.ReadAccountProfile;
+import com.playslot.identity.application.port.in.ManageAccountProfile;
 import com.playslot.shared.api.ApiProblemException;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Email;
@@ -26,9 +26,9 @@ import org.springframework.web.bind.annotation.RestController;
 class AuthenticationController {
 
     private final AuthenticateAccount authentication;
-    private final ReadAccountProfile profiles;
+    private final ManageAccountProfile profiles;
 
-    AuthenticationController(AuthenticateAccount authentication, ReadAccountProfile profiles) {
+    AuthenticationController(AuthenticateAccount authentication, ManageAccountProfile profiles) {
         this.authentication = authentication;
         this.profiles = profiles;
     }
@@ -50,7 +50,7 @@ class AuthenticationController {
     }
 
     @GetMapping("/me")
-    ResponseEntity<ReadAccountProfile.View> me(Authentication principal) {
+    ResponseEntity<ManageAccountProfile.View> me(Authentication principal) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
             .body(profiles.read(UUID.fromString(principal.getName())));
     }

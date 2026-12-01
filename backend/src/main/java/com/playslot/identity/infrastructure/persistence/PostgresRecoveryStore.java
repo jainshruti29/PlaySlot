@@ -89,11 +89,7 @@ class PostgresRecoveryStore implements RecoveryStore {
         if (purpose == Purpose.VERIFY_EMAIL) {
             jdbc.update("UPDATE identity.users SET email_verified_at = ?, updated_at = ? WHERE id = ?", now, now, userId);
         } else {
-            jdbc.update("UPDATE identity.users SET password_hash = ?, updated_at = ? WHERE id = ?", passwordHash, now, userId);
-            jdbc.update("""
-                UPDATE identity.refresh_sessions SET revoked_at = ?, revocation_reason = 'CREDENTIAL_RESET'
-                WHERE user_id = ? AND revoked_at IS NULL
-                """, now, userId);
+            PasswordChanges.apply(jdbc, userId, passwordHash, now);
         }
         return true;
     }

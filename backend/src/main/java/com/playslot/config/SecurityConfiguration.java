@@ -94,6 +94,8 @@ class SecurityConfiguration {
                 .requestMatchers(HttpMethod.GET, "/actuator/health").permitAll()
                 .requestMatchers(authRequests).permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/v1/me").authenticated()
+                .requestMatchers(HttpMethod.PATCH, "/api/v1/me").authenticated()
+                .requestMatchers(HttpMethod.POST, "/api/v1/me/password").authenticated()
                 .requestMatchers(HttpMethod.POST, "/api/v1/booking-quotes", "/api/v1/bookings",
                     "/api/v1/bookings/{bookingId}/payment-orders").hasRole("CUSTOMER")
                 .requestMatchers(HttpMethod.POST, "/api/v1/bookings/{bookingId}/cancellations")

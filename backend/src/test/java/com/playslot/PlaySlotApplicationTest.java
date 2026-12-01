@@ -19,6 +19,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 class PlaySlotApplicationTest {
 
     @org.springframework.test.context.bean.override.mockito.MockitoBean
+    private com.playslot.identity.application.port.out.ProfileStore profileStore;
+
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
     private com.playslot.identity.application.port.out.RecoveryStore recoveryStore;
 
     @org.springframework.test.context.DynamicPropertySource

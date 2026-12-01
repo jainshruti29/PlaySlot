@@ -58,7 +58,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-import com.playslot.identity.application.port.in.ReadAccountProfile;
+import com.playslot.identity.application.port.in.ManageAccountProfile;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -189,7 +189,7 @@ class FlywayMigrationIT {
     static class AuthorizationTestEndpoints {
         @Bean OwnershipFixtures ownershipFixtures() { return new OwnershipFixtures(); }
 
-        @Bean RoleProtectedEndpoints roleProtectedEndpoints(ReadAccountProfile profiles) {
+        @Bean RoleProtectedEndpoints roleProtectedEndpoints(ManageAccountProfile profiles) {
             return new RoleProtectedEndpoints(profiles);
         }
     }
@@ -205,9 +205,9 @@ class FlywayMigrationIT {
     @TestComponent
     @RestController
     static class RoleProtectedEndpoints {
-        private final ReadAccountProfile profiles;
+        private final ManageAccountProfile profiles;
 
-        RoleProtectedEndpoints(ReadAccountProfile profiles) { this.profiles = profiles; }
+        RoleProtectedEndpoints(ManageAccountProfile profiles) { this.profiles = profiles; }
 
         @PostMapping("/api/v1/bookings/{id}/payment-orders")
         @PreAuthorize("@resourceAccess.isCustomerOwner(authentication, @ownershipFixtures.owner(#id))")
@@ -222,7 +222,7 @@ class FlywayMigrationIT {
         public void admin() {}
 
         @GetMapping("/api/v1/admin/profile-check/{id}")
-        public ReadAccountProfile.View profile(@PathVariable UUID id) { return profiles.read(id); }
+        public ManageAccountProfile.View profile(@PathVariable UUID id) { return profiles.read(id); }
     }
 
     @Test
@@ -572,6 +572,69 @@ class FlywayMigrationIT {
     }
 
     @Test
+    void updatesOnlyOwnProfileAndRejectsProtectedOrInvalidFields() throws Exception {
+        try (var client = HttpClient.newHttpClient()) {
+            var account = registerAndLogin(client);
+            var other = registerAndLogin(client);
+            assertAuthFailure(profileWrite(client, "PATCH", "/api/v1/me", null,
+                "{\"displayName\":\"Anonymous\"}"), "INVALID_ACCESS_TOKEN");
+            for (String extra : List.of("\"platformRoles\":[\"ADMIN\"]", "\"status\":\"DISABLED\"",
+                "\"emailVerified\":true", "\"email\":\"changed@example.test\"", "\"accountId\":\"" + other.userId() + "\"")) {
+                assertThat(profileWrite(client, "PATCH", "/api/v1/me", account.access(),
+                    "{\"displayName\":\"Forbidden\"," + extra + "}").statusCode()).isEqualTo(400);
+            }
+            assertThat(profileWrite(client, "PATCH", "/api/v1/me", account.access(),
+                "{\"displayName\":\"   \"}").statusCode()).isEqualTo(400);
+            assertThat(profileWrite(client, "PATCH", "/api/v1/me", account.access(),
+                "{\"displayName\":\"  Court Player  \"}").statusCode()).isEqualTo(204);
+            var profile = me(client, account.access());
+            String displayName = JsonPath.read(profile.body(), "$.displayName");
+            String email = JsonPath.read(profile.body(), "$.email");
+            boolean verified = JsonPath.read(profile.body(), "$.emailVerified");
+            List<String> profileRoles = JsonPath.read(profile.body(), "$.platformRoles");
+            assertThat(displayName).isEqualTo("Court Player");
+            assertThat(email).isEqualTo(account.email());
+            assertThat(verified).isFalse();
+            assertThat(profileRoles).containsExactly("CUSTOMER");
+            assertThat(me(client, other.access()).body()).doesNotContain("Court Player");
+        }
+    }
+
+    @Test
+    void changesPasswordWithCurrentCredentialAndInvalidatesOutstandingResetAndSessions() throws Exception {
+        try (var client = HttpClient.newHttpClient()) {
+            var account = registerAndLogin(client);
+            assertThat(requestChallenge(client, "password-reset", account.email()).statusCode()).isEqualTo(202);
+            String code = mailpitCode(client, account.email());
+            String next = "replacement test password";
+            String body = "{\"currentPassword\":\"%s\",\"newPassword\":\"%s\"}".formatted(LOGIN_PASSWORD, next);
+            assertAuthFailure(profileWrite(client, "POST", "/api/v1/me/password", null, body), "INVALID_ACCESS_TOKEN");
+            assertThat(profileWrite(client, "POST", "/api/v1/me/password", account.access(),
+                body.replace(LOGIN_PASSWORD, "wrong password")).statusCode()).isEqualTo(400);
+            assertThat(profileWrite(client, "POST", "/api/v1/me/password", account.access(),
+                body.replace(next, "short")).statusCode()).isEqualTo(400);
+            assertThat(me(client, account.access()).statusCode()).isEqualTo(200);
+            assertThat(profileWrite(client, "POST", "/api/v1/me/password", account.access(), body).statusCode()).isEqualTo(204);
+            assertAuthFailure(me(client, account.access()), "INVALID_ACCESS_TOKEN");
+            assertAuthFailure(refresh(client, account.refresh()), "INVALID_CREDENTIALS");
+            assertAuthFailure(login(client, account.email(), LOGIN_PASSWORD), "INVALID_CREDENTIALS");
+            assertThat(login(client, account.email(), next).statusCode()).isEqualTo(200);
+            assertThat(client.send(challengeConfirmation("password-reset", code, "new test-only password"),
+                HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(400);
+        }
+    }
+
+    private HttpResponse<String> profileWrite(HttpClient client, String method, String path, String token, String body)
+        throws Exception {
+        var request = HttpRequest.newBuilder(uri(path)).header("Content-Type", "application/json")
+            .method(method, HttpRequest.BodyPublishers.ofString(body));
+        if (token != null) {
+            request.header("Authorization", "Bearer " + token);
+        }
+        return client.send(request.build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    @Test
     void verifiesEmailUsingMailpitAndRejectsReuse() throws Exception {
         try (var client = HttpClient.newHttpClient()) {
             var account = registerAndLogin(client);
@@ -668,7 +731,7 @@ class FlywayMigrationIT {
         assertThat(jdbc.queryForList("""
             SELECT version FROM flyway.flyway_schema_history
             WHERE success AND version IS NOT NULL ORDER BY installed_rank
-            """, String.class)).startsWith("1", "2", "3", "4");
+            """, String.class)).startsWith("1", "2", "3", "4", "5");
         assertThat(jdbc.queryForList("""
             SELECT extname FROM pg_extension WHERE extname IN ('postgis', 'btree_gist')
             """, String.class)).containsExactlyInAnyOrder("postgis", "btree_gist");
