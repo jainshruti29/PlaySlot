@@ -69,6 +69,8 @@ Return scoped, short-lived media preview URLs on private reads when the venue is
 
 ## Implementation verification
 
+PS-035 introduces the venue, venue-sport, amenity, venue-amenity, media and membership tables. Hibernate Spatial maps the venue location as a WGS84 geography point. Catalog owns venue-level sport associations. Court-sport eligibility, approval history and lifecycle commands follow in their owning modules. The schema prevents duplicate memberships. Venue creation and ownership changes must enforce the minimum active owner rule transactionally.
+
 - Reject partial coordinates, invalid zones, unknown amenities, another venue's media, and over-limit image collections.
 - Verify eligible creation and rollback of a failed owner grant. Race membership revocation against a write and check missing, foreign, operator, manager, owner, and administrator paths.
 - Test rejected and stale review decisions, idempotent retries, approve-and-publish, withdrawal, suspension, and resubmission. Verify that public projections omit private fields.

@@ -14,6 +14,8 @@ erDiagram
     ROLES ||--o{ USER_ROLES : grants
     USERS ||--o{ VENUE_MEMBERSHIPS : joins
     VENUES ||--o{ VENUE_MEMBERSHIPS : scopes
+    VENUES ||--o{ VENUE_SPORTS : configures
+    SPORTS ||--o{ VENUE_SPORTS : classifies
     VENUES ||--o{ VENUE_AMENITIES : offers
     AMENITIES ||--o{ VENUE_AMENITIES : classifies
     VENUES ||--o{ VENUE_MEDIA : owns
@@ -77,6 +79,10 @@ erDiagram
     VENUE_AMENITIES {
         uuid venue_id PK,FK
         text amenity_code PK,FK
+    }
+    VENUE_SPORTS {
+        uuid venue_id PK,FK
+        uuid sport_id PK,FK
     }
     VENUE_MEDIA {
         uuid id PK
@@ -215,6 +221,7 @@ The booking-to-claim line models one claim for each booking and an optional book
 | Table | Columns beyond common audit fields | Keys and checks |
 |---|---|---|
 | `catalog.venues` | `id uuid`, `name text`, address lines, locality, region, postal code, country code, `location geography(Point,4326)`, `time_zone text`, `publication_state text`, `approval_state text`, `submitted_version bigint nullable`, `version bigint` | PK `id`. Validate coordinates and IANA zone. Publication in `DRAFT, PUBLISHED, WITHDRAWN`. Require approved state for published records. See the [venue LLD](lld/venue.md) for approval transitions. |
+| `catalog.venue_sports` | `venue_id uuid`, `sport_id uuid`, `created_at timestamptz` | Composite PK and FKs to venues and sports. Reverse index supports sport-to-venue lookups. Court-level eligibility continues to use `court_sports`. |
 | `catalog.amenities` and `catalog.venue_amenities` | Amenity code and active flag, with venue ID and amenity code in the join | PK amenity code and composite join PK. Join FKs to venue and amenity. New associations require an active code. |
 | `catalog.venue_media` | `id uuid`, `venue_id uuid`, `storage_key text`, `status text`, `alt_text text`, `position integer nullable` | PK media ID, FK venue, UQ storage key and venue/position for attached media. Position is nonnegative when present. Only ready records may have a position. |
 | `administration.venue_approval_decisions` | `id uuid`, `venue_id uuid`, `actor_user_id uuid`, `reviewed_version bigint`, `action text`, `reason_code text` | Append-only. PK decision ID, FKs to venue and actor. UQ venue and reviewed version. Decision and Catalog state commit together. |

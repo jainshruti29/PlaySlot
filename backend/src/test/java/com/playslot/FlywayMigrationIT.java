@@ -18,6 +18,12 @@ import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
 
 import com.jayway.jsonpath.JsonPath;
+import com.playslot.catalog.infrastructure.persistence.AmenityEntity;
+import com.playslot.catalog.infrastructure.persistence.VenueAmenityEntity;
+import com.playslot.catalog.infrastructure.persistence.VenueEntity;
+import com.playslot.catalog.infrastructure.persistence.VenueMediaEntity;
+import com.playslot.catalog.infrastructure.persistence.VenueSportEntity;
+import com.playslot.venue.infrastructure.persistence.VenueMembershipEntity;
 import com.playslot.identity.infrastructure.persistence.RefreshSessionEntity;
 import com.playslot.identity.infrastructure.persistence.RefreshSessionRepository;
 import com.playslot.identity.infrastructure.persistence.RefreshTokenEntity;
@@ -820,7 +826,7 @@ class FlywayMigrationIT {
         assertThat(jdbc.queryForList("""
             SELECT version FROM flyway.flyway_schema_history
             WHERE success AND version IS NOT NULL ORDER BY installed_rank
-            """, String.class)).startsWith("1", "2", "3", "4", "5", "6");
+            """, String.class)).startsWith("1", "2", "3", "4", "5", "6", "7");
         assertThat(jdbc.queryForList("""
             SELECT extname FROM pg_extension WHERE extname IN ('postgis', 'btree_gist')
             """, String.class)).containsExactlyInAnyOrder("postgis", "btree_gist");
@@ -932,6 +938,90 @@ class FlywayMigrationIT {
     private UserEntity createUser(String email) {
         return users.saveAndFlush(new UserEntity(UUID.randomUUID(), email,
             FIXTURE_HASH, UserEntity.Status.ACTIVE, NOW));
+    }
+
+    @Test
+    @Transactional
+    void roundTripsVenueGeographyAndRelatedMappings() {
+        UUID venueId = createVenue();
+        UUID userId = createUser("venue-owner@example.test").id();
+        UUID sportId = jdbc.queryForObject("SELECT id FROM catalog.sports WHERE code = 'tennis'", UUID.class);
+        String amenity = "PARKING";
+        UUID mediaId = UUID.randomUUID();
+        entityManager.persist(new AmenityEntity(amenity, NOW));
+        entityManager.flush();
+        entityManager.persist(new VenueSportEntity(venueId, sportId, NOW));
+        entityManager.persist(new VenueAmenityEntity(venueId, amenity, NOW));
+        entityManager.persist(new VenueMediaEntity(mediaId, venueId, "venues/test/court.webp",
+            VenueMediaEntity.Status.READY, "Outdoor tennis court", 0, NOW));
+        entityManager.persist(new VenueMembershipEntity(venueId, userId, VenueMembershipEntity.Role.OWNER, userId, NOW));
+        entityManager.flush();
+        entityManager.clear();
+
+        var venue = entityManager.find(VenueEntity.class, venueId);
+        assertThat(venue.latitude()).isEqualTo(13.0);
+        assertThat(venue.longitude()).isEqualTo(77.6);
+        assertThat(venue.address().postalCode()).isEqualTo("560001");
+        assertThat(venue.timeZone()).isEqualTo("Asia/Kolkata");
+        assertThat(entityManager.find(VenueSportEntity.class, new VenueSportEntity.Key(venueId, sportId))).isNotNull();
+        assertThat(entityManager.find(VenueAmenityEntity.class, new VenueAmenityEntity.Key(venueId, amenity))).isNotNull();
+        assertThat(entityManager.find(VenueMediaEntity.class, mediaId).position()).isZero();
+        assertThat(entityManager.find(VenueMembershipEntity.class, new VenueMembershipEntity.Key(venueId, userId)).role())
+            .isEqualTo(VenueMembershipEntity.Role.OWNER);
+        assertThat(jdbc.queryForObject("""
+            SELECT public.ST_SRID(location::public.geometry) = 4326
+               AND public.ST_DWithin(location, public.ST_SetSRID(public.ST_MakePoint(77.6,13),4326)::public.geography, 1)
+               AND NOT public.ST_DWithin(location, public.ST_SetSRID(public.ST_MakePoint(13,77.6),4326)::public.geography, 1)
+            FROM catalog.venues WHERE id = ?
+            """, Boolean.class, venueId)).isTrue();
+        String locationIndex = jdbc.queryForObject("SELECT indexdef FROM pg_indexes WHERE schemaname = 'catalog' "
+            + "AND indexname = 'venues_visible_location_idx'", String.class);
+        assertThat(locationIndex).contains("USING gist (location)", "PUBLISHED", "APPROVED");
+    }
+
+    @Test
+    @Transactional
+    void rejectsPublishingUnapprovedVenue() {
+        UUID id = createVenue();
+        rejectedWith("23514", () -> jdbc.update("UPDATE catalog.venues SET publication_state = 'PUBLISHED' WHERE id = ?", id));
+    }
+
+    @Test
+    @Transactional
+    void rejectsAssociatingVenueWithMissingSport() {
+        UUID id = createVenue();
+        rejectedWith("23503", () -> jdbc.update("INSERT INTO catalog.venue_sports VALUES (?, ?, now())", id, UUID.randomUUID()));
+    }
+
+    @Test
+    @Transactional
+    void rejectsPositionForPendingMedia() {
+        UUID id = createVenue();
+        rejectedWith("23514", () -> jdbc.update("""
+            INSERT INTO catalog.venue_media (id, venue_id, storage_key, status, alt_text, position, created_at, updated_at)
+            VALUES (?, ?, 'media/pending.webp', 'PENDING', 'Court entrance', 0, now(), now())
+            """, UUID.randomUUID(), id));
+    }
+
+    @Test
+    @Transactional
+    void rejectsDuplicateVenueMembership() {
+        UUID id = createVenue();
+        UUID userId = createUser("duplicate-owner@example.test").id();
+        entityManager.persist(new VenueMembershipEntity(id, userId, VenueMembershipEntity.Role.OWNER, userId, NOW));
+        entityManager.flush();
+        rejectedWith("23505", () -> jdbc.update("""
+            INSERT INTO venue.venue_memberships (venue_id, user_id, venue_role, created_at, updated_at)
+            VALUES (?, ?, 'MANAGER', now(), now())
+            """, id, userId));
+    }
+
+    private UUID createVenue() {
+        UUID id = UUID.randomUUID();
+        var address = new VenueEntity.Address("1 Court Road", null, "Bengaluru", "Karnataka", "560001", "IN");
+        entityManager.persist(new VenueEntity(id, "Court Park", address, 13.0, 77.6, java.time.ZoneId.of("Asia/Kolkata"), NOW));
+        entityManager.flush();
+        return id;
     }
 
     private RefreshSessionEntity createSession(UUID userId) {
