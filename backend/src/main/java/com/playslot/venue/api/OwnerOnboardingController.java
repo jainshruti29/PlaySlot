@@ -3,6 +3,8 @@ package com.playslot.venue.api;
 import java.net.URI;
 import java.time.ZoneId;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 import java.util.UUID;
 
 import com.fasterxml.jackson.annotation.JsonAnySetter;
@@ -22,6 +24,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
@@ -34,6 +37,8 @@ class OwnerOnboardingController {
 
     private static final String KEY = "Idempotency-Key";
     private static final String REASON = "[A-Z][A-Z0-9_]{0,63}";
+    private static final String TEXT = "[^\\p{Cc}\\p{Cs}]+";
+    private static final Set<String> COUNTRIES = Set.of(Locale.getISOCountries());
     private final OwnerOnboarding onboarding;
 
     OwnerOnboardingController(OwnerOnboarding onboarding) {
@@ -58,23 +63,45 @@ class OwnerOnboardingController {
 
     @PostMapping(path = "/venues", consumes = "application/json")
     ResponseEntity<Venue> create(Authentication actor, @RequestHeader(KEY) String key, @Valid @RequestBody Create input) {
-        if (!Double.isFinite(input.latitude()) || Math.abs(input.latitude()) > 90
-            || !Double.isFinite(input.longitude()) || Math.abs(input.longitude()) > 180
-            || !ZoneId.getAvailableZoneIds().contains(input.venueTimeZone())) {
-            throw invalid("Provide valid coordinates and an IANA time zone.");
+        coordinates(input.latitude(), input.longitude());
+        if (!ZoneId.getAvailableZoneIds().contains(input.venueTimeZone())) {
+            throw invalid("Provide an IANA time zone.");
         }
-        List<String> amenities = input.amenities() == null ? List.of() : input.amenities().stream().sorted().distinct().toList();
-        if (input.amenities() != null && amenities.size() != input.amenities().size()) {
-            throw invalid("Amenity codes must be unique.");
-        }
-        var address = input.address();
-        var draft = new OwnerOnboarding.Draft(input.name().strip(),
-            new OwnerOnboarding.Address(address.line1().strip(), address.line2() == null ? null : address.line2().strip(),
-                address.locality().strip(), address.region().strip(), address.postalCode().strip(), address.countryCode()),
-            input.latitude(), input.longitude(), input.venueTimeZone(), amenities);
+        var draft = new OwnerOnboarding.Draft(input.name().strip(), address(input.address()),
+            input.latitude(), input.longitude(), input.venueTimeZone(),
+            input.amenities() == null ? List.of() : amenities(input.amenities()));
         Venue venue = onboarding.create(id(actor), draft, key(key));
         return ResponseEntity.created(URI.create("/api/v1/partner/venues/" + venue.venueId()))
             .cacheControl(CacheControl.noStore()).body(venue);
+    }
+
+    @GetMapping("/venues/{venueId}")
+    ResponseEntity<OwnerOnboarding.PublicVenue> publicVenue(@PathVariable UUID venueId) {
+        return privateResponse(onboarding.publicVenue(venueId));
+    }
+
+    @PatchMapping(path = "/venues/{venueId}", consumes = "application/json")
+    ResponseEntity<Venue> edit(Authentication actor, @PathVariable UUID venueId, @RequestHeader(KEY) String key,
+                              @Valid @RequestBody Update input) {
+        coordinates(input.latitude(), input.longitude());
+        if (input.name() == null && input.address() == null && input.latitude() == null && input.amenities() == null) {
+            throw invalid("Supply at least one venue field to update.");
+        }
+        var update = new OwnerOnboarding.Edit(input.name() == null ? null : input.name().strip(),
+            input.address() == null ? null : address(input.address()), input.latitude(), input.longitude(),
+            input.amenities() == null ? null : amenities(input.amenities()));
+        return privateResponse(onboarding.edit(id(actor), venueId, input.expectedVersion(), update, key(key)));
+    }
+
+    @PostMapping(path = "/venues/{venueId}/courts", consumes = "application/json")
+    ResponseEntity<OwnerOnboarding.Court> createCourt(Authentication actor, @PathVariable UUID venueId,
+                                                      @RequestHeader(KEY) String key, @Valid @RequestBody CourtInput input) {
+        var sportIds = input.sportIds().stream().distinct().sorted().toList();
+        if (sportIds.size() != input.sportIds().size()) {
+            throw invalid("Sport IDs must be unique.");
+        }
+        var court = onboarding.createCourt(id(actor), venueId, input.name().strip(), sportIds, key(key));
+        return ResponseEntity.status(HttpStatus.CREATED).cacheControl(CacheControl.noStore()).body(court);
     }
 
     @GetMapping("/partner/venues/{venueId}")
@@ -88,9 +115,9 @@ class OwnerOnboardingController {
     }
 
     @PostMapping(path = "/partner/venues/{venueId}/lifecycle", consumes = "application/json")
-    ResponseEntity<Venue> submit(Authentication actor, @PathVariable UUID venueId, @RequestHeader(KEY) String key,
-                                @Valid @RequestBody Submission input) {
-        return privateResponse(onboarding.submit(id(actor), venueId, input.expectedVersion(), key(key)));
+    ResponseEntity<Venue> lifecycle(Authentication actor, @PathVariable UUID venueId, @RequestHeader(KEY) String key,
+                                   @Valid @RequestBody LifecycleInput input) {
+        return privateResponse(onboarding.lifecycle(id(actor), venueId, input.action(), input.expectedVersion(), key(key)));
     }
 
     @PostMapping(path = "/admin/venues/{venueId}/decisions", consumes = "application/json")
@@ -102,6 +129,33 @@ class OwnerOnboardingController {
 
     private static ApiProblemException invalid(String message) {
         return new ApiProblemException(HttpStatus.BAD_REQUEST, "VALIDATION_ERROR", message);
+    }
+
+    private static OwnerOnboarding.Address address(Address input) {
+        String postal = input.postalCode().strip();
+        if (!COUNTRIES.contains(input.countryCode()) || ("IN".equals(input.countryCode()) && !postal.matches("[1-9][0-9]{5}"))) {
+            throw invalid("Provide a valid country and postal code.");
+        }
+        if (input.line2() != null && input.line2().isBlank()) {
+            throw invalid("Address line 2 must contain text when supplied.");
+        }
+        return new OwnerOnboarding.Address(input.line1().strip(), input.line2() == null ? null : input.line2().strip(),
+            input.locality().strip(), input.region().strip(), postal, input.countryCode());
+    }
+
+    private static void coordinates(Double latitude, Double longitude) {
+        if ((latitude == null) != (longitude == null) || (latitude != null &&
+            (!Double.isFinite(latitude) || Math.abs(latitude) > 90 || !Double.isFinite(longitude) || Math.abs(longitude) > 180))) {
+            throw invalid("Provide valid latitude and longitude together.");
+        }
+    }
+
+    private static List<String> amenities(List<String> values) {
+        var sorted = values.stream().sorted().distinct().toList();
+        if (sorted.size() != values.size()) {
+            throw invalid("Amenity codes must be unique.");
+        }
+        return sorted;
     }
 
     private static UUID id(Authentication principal) { return UUID.fromString(principal.getName()); }
@@ -117,12 +171,14 @@ class OwnerOnboardingController {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(value);
     }
 
-    record Address(@NotBlank @Size(max = 120) String line1, @Size(max = 120) @Pattern(regexp = ".*\\S.*") String line2,
-                   @NotBlank @Size(max = 80) String locality, @NotBlank @Size(max = 80) String region,
-                   @NotBlank @Size(max = 20) String postalCode,
+    record Address(@NotBlank @Size(max = 120) @Pattern(regexp = TEXT) String line1,
+                   @Size(max = 120) @Pattern(regexp = TEXT) String line2,
+                   @NotBlank @Size(max = 80) @Pattern(regexp = TEXT) String locality,
+                   @NotBlank @Size(max = 80) @Pattern(regexp = TEXT) String region,
+                   @NotBlank @Size(max = 20) @Pattern(regexp = TEXT) String postalCode,
                    @NotNull @Pattern(regexp = "[A-Z]{2}") String countryCode) {}
 
-    record Create(@NotBlank @Size(max = 120) String name, @NotNull @Valid Address address,
+    record Create(@NotBlank @Size(max = 120) @Pattern(regexp = TEXT) String name, @NotNull @Valid Address address,
                   @NotNull Double latitude, @NotNull Double longitude, @NotBlank @Size(max = 64) String venueTimeZone,
                   @Size(max = 50) List<@NotNull @Pattern(regexp = "[A-Z][A-Z0-9_]{0,31}") String> amenities) {
         @JsonAnySetter public void rejectUnknown(String field, Object ignored) {
@@ -133,7 +189,19 @@ class OwnerOnboardingController {
     record ApplicationReview(@NotNull OwnerOnboarding.ApplicationDecision action,
                              @NotNull @Pattern(regexp = REASON) String reasonCode) {}
 
-    record Submission(@NotNull @Pattern(regexp = "SUBMIT") String action, @NotNull @PositiveOrZero Long expectedVersion) {}
+    record LifecycleInput(@NotNull OwnerOnboarding.Lifecycle action, @NotNull @PositiveOrZero Long expectedVersion) {}
+
+    record Update(@NotNull @PositiveOrZero Long expectedVersion, @Size(max = 120) @Pattern(regexp = TEXT) String name,
+                  @Valid Address address, Double latitude, Double longitude,
+                  @Size(max = 50) List<@NotNull @Pattern(regexp = "[A-Z][A-Z0-9_]{0,31}") String> amenities) {
+        Update { if (name != null) name = name.strip(); }
+        @JsonAnySetter public void rejectUnknown(String field, Object ignored) {
+            throw new IllegalArgumentException("Unexpected venue field.");
+        }
+    }
+
+    record CourtInput(@NotBlank @Size(max = 120) @Pattern(regexp = TEXT) String name,
+                      @NotNull @Size(min = 1, max = 50) List<@NotNull UUID> sportIds) {}
 
     record VenueReview(@NotNull OwnerOnboarding.Decision action, @NotNull @PositiveOrZero Long expectedVersion,
                        @NotNull @Pattern(regexp = REASON) String reasonCode) {}

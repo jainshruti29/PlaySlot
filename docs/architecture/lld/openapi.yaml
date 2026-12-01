@@ -561,7 +561,7 @@ paths:
     post:
       tags: ["Venues"]
       operationId: "transitionVenue"
-      description: "Owner submission for venue profile review. Publication and withdrawal are planned."
+      description: "An active owner submits a venue for review, publishes an approved venue with an eligible court, or withdraws a published venue."
       parameters:
         - $ref: "#/components/parameters/VenueId"
         - $ref: "#/components/parameters/IdempotencyKey"
@@ -1692,14 +1692,6 @@ components:
           $ref: "#/components/schemas/VenueAddress"
         amenities:
           $ref: "#/components/schemas/VenueAmenityCodes"
-        mediaIds:
-          type: "array"
-          maxItems: 12
-          uniqueItems: true
-          description: "Replace the ordered image list using ready media IDs that belong to this venue."
-          items:
-            type: "string"
-            format: "uuid"
         expectedVersion:
           type: "integer"
           format: "int64"
@@ -1855,7 +1847,7 @@ components:
       properties:
         action:
           type: "string"
-          enum: ["SUBMIT"]
+          enum: ["SUBMIT", "PUBLISH", "WITHDRAW"]
         expectedVersion:
           $ref: "#/components/schemas/Venue/properties/version"
     VenueApprovalCommand:

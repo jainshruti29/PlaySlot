@@ -10,8 +10,14 @@ public interface VenueReviewCatalog {
                  List<String> amenities) {}
     record Venue(UUID venueId, String name, Address address, double latitude, double longitude, String venueTimeZone,
                  List<String> amenities, List<String> media, String publicationState, String approvalState, long version) {}
+    record Edit(String name, Address address, Double latitude, Double longitude, List<String> amenities) {}
 
     Venue create(UUID id, Draft draft);
     Optional<Venue> find(UUID id, boolean lock);
     Venue transition(UUID id, String state, boolean submitted);
+    Venue edit(UUID id, Edit edit);
+    Venue setPublication(UUID id, String state);
+    void createCourt(UUID id, UUID venueId, String name, List<UUID> sportIds);
+    List<UUID> courtIds(UUID venueId);
+    boolean hasEligibleCourt(UUID venueId);
 }

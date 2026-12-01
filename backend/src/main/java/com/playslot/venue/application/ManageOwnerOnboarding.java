@@ -2,10 +2,13 @@ package com.playslot.venue.application;
 
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Supplier;
 
 import com.playslot.catalog.application.port.in.VenueReviewCatalog;
+import com.playslot.booking.application.port.in.CourtInventoryGates;
 import com.playslot.identity.application.port.in.GrantPartnerRole;
 import com.playslot.venue.application.port.in.OwnerOnboarding;
 import com.playslot.venue.application.port.out.OnboardingStore;
@@ -24,12 +27,15 @@ class ManageOwnerOnboarding implements OwnerOnboarding {
     private final OnboardingStore store;
     private final VenueReviewCatalog catalog;
     private final GrantPartnerRole roles;
+    private final CourtInventoryGates inventory;
     private final ObjectMapper json;
 
-    ManageOwnerOnboarding(OnboardingStore store, VenueReviewCatalog catalog, GrantPartnerRole roles, ObjectMapper json) {
+    ManageOwnerOnboarding(OnboardingStore store, VenueReviewCatalog catalog, GrantPartnerRole roles,
+                          CourtInventoryGates inventory, ObjectMapper json) {
         this.store = store;
         this.catalog = catalog;
         this.roles = roles;
+        this.inventory = inventory;
         this.json = json;
     }
 
@@ -106,23 +112,104 @@ class ManageOwnerOnboarding implements OwnerOnboarding {
 
     @Override
     @PreAuthorize("hasRole('PARTNER') && @resourceAccess.isSelf(authentication, #actor)")
-    public Venue submit(UUID actor, UUID venueId, long version, String key) {
-        requireApprovedPartner(actor);
+    public Venue lifecycle(UUID actor, UUID venueId, Lifecycle action, long version, String key) {
+        List<UUID> courtIds = action == Lifecycle.SUBMIT ? List.of() : catalog.courtIds(venueId);
+        inventory.lock(courtIds);
         var current = venue(venueId, true);
-        String membership = store.membership(venueId, actor).orElseThrow(() -> new Rejected(MISSING));
-        if (!"OWNER".equals(membership)) {
-            throw new Rejected(FORBIDDEN);
-        }
-        return once(actor, "venue:submit:" + venueId, key, version, () -> {
+        requireMembership(venueId, actor, Set.of("OWNER"));
+        requireApprovedPartner(actor);
+        // Keep the existing submission operation key and fingerprint for PS-036 retries.
+        String operation = "venue:" + action.name().toLowerCase(java.util.Locale.ROOT) + ":" + venueId;
+        return once(actor, operation, key, version, () -> {
             requireVersion(current, version);
-            if (!"DRAFT".equals(current.publicationState())
-                || !java.util.Set.of("NOT_SUBMITTED", "CHANGES_REQUESTED").contains(current.approvalState())) {
+            if (action == Lifecycle.SUBMIT) {
+                if ("PUBLISHED".equals(current.publicationState())
+                    || !Set.of("NOT_SUBMITTED", "CHANGES_REQUESTED").contains(current.approvalState())) {
+                    throw new Rejected(STATE_CONFLICT);
+                }
+                var updated = catalog.transition(venueId, "IN_REVIEW", true);
+                store.audit(actor, null, venueId, "VENUE_SUBMITTED", null);
+                return view(updated);
+            }
+            if (!courtIds.equals(catalog.courtIds(venueId))) {
+                throw new Rejected(COURTS_CHANGED);
+            }
+            boolean published = "PUBLISHED".equals(current.publicationState());
+            if (action == Lifecycle.PUBLISH
+                ? published || !"APPROVED".equals(current.approvalState()) || !catalog.hasEligibleCourt(venueId)
+                : !published) {
                 throw new Rejected(STATE_CONFLICT);
             }
-            var updated = catalog.transition(venueId, "IN_REVIEW", true);
-            store.audit(actor, null, venueId, "VENUE_SUBMITTED", null);
+            String next = action == Lifecycle.PUBLISH ? "PUBLISHED" : "WITHDRAWN";
+            var updated = catalog.setPublication(venueId, next);
+            store.audit(actor, null, venueId, "VENUE_" + next, null);
             return view(updated);
         });
+    }
+
+    @Override
+    @PreAuthorize("permitAll()")
+    public PublicVenue publicVenue(UUID venueId) {
+        var row = venue(venueId, false);
+        if (!"PUBLISHED".equals(row.publicationState()) || !"APPROVED".equals(row.approvalState())) {
+            throw new Rejected(MISSING);
+        }
+        var venue = view(row);
+        return new PublicVenue(venue.venueId(), venue.name(), venue.address(), venue.latitude(), venue.longitude(),
+            venue.venueTimeZone(), venue.amenities(), venue.media());
+    }
+
+    @Override
+    @PreAuthorize("hasRole('PARTNER') && @resourceAccess.isSelf(authentication, #actor)")
+    public Venue edit(UUID actor, UUID venueId, long version, Edit update, String key) {
+        var current = venue(venueId, true);
+        requireMembership(venueId, actor, Set.of("OWNER", "MANAGER"));
+        return once(actor, "venue:edit:" + venueId, key, new EditCommand(version, update), () -> {
+            requireVersion(current, version);
+            if ("PUBLISHED".equals(current.publicationState())
+                || Set.of("IN_REVIEW", "SUSPENDED").contains(current.approvalState())) {
+                throw new Rejected(STATE_CONFLICT);
+            }
+            var address = update.address();
+            try {
+                var result = catalog.edit(venueId, new VenueReviewCatalog.Edit(update.name(),
+                    address == null ? null : new VenueReviewCatalog.Address(address.line1(), address.line2(),
+                        address.locality(), address.region(), address.postalCode(), address.countryCode()),
+                    update.latitude(), update.longitude(), update.amenities()));
+                store.audit(actor, null, venueId, "VENUE_UPDATED", null);
+                return view(result);
+            } catch (IllegalArgumentException exception) {
+                throw new Rejected(INVALID_AMENITY);
+            }
+        });
+    }
+
+    @Override
+    @PreAuthorize("hasRole('PARTNER') && @resourceAccess.isSelf(authentication, #actor)")
+    public Court createCourt(UUID actor, UUID venueId, String name, List<UUID> sportIds, String key) {
+        var current = venue(venueId, true);
+        requireMembership(venueId, actor, Set.of("OWNER", "MANAGER"));
+        return once(actor, "venue:court:" + venueId, key, new CourtCommand(name, sportIds), Court.class, () -> {
+            if ("SUSPENDED".equals(current.approvalState())) {
+                throw new Rejected(STATE_CONFLICT);
+            }
+            UUID id = UUID.randomUUID();
+            try {
+                catalog.createCourt(id, venueId, name, sportIds);
+            } catch (IllegalArgumentException exception) {
+                throw new Rejected(INVALID_SPORT);
+            }
+            inventory.register(id);
+            store.audit(actor, null, venueId, "COURT_CREATED", null);
+            return new Court(id, venueId, name, sportIds, "ACTIVE", 0);
+        });
+    }
+
+    private void requireMembership(UUID venueId, UUID actor, Set<String> allowed) {
+        String membership = store.membership(venueId, actor).orElseThrow(() -> new Rejected(MISSING));
+        if (!allowed.contains(membership)) {
+            throw new Rejected(FORBIDDEN);
+        }
     }
 
     @Override
@@ -168,13 +255,17 @@ class ManageOwnerOnboarding implements OwnerOnboarding {
     }
 
     private Venue once(UUID actor, String operation, String key, Object payload, Supplier<Venue> command) {
+        return once(actor, operation, key, payload, Venue.class, command);
+    }
+
+    private <T> T once(UUID actor, String operation, String key, Object payload, Class<T> type, Supplier<T> command) {
         byte[] hash = sha256(json.writeValueAsBytes(payload));
         if (!store.reserve(actor, operation, key, hash)) {
             String response = store.response(actor, operation, key, hash)
                 .orElseThrow(() -> new Rejected(IDEMPOTENCY_MISMATCH));
-            return json.readValue(response, Venue.class);
+            return json.readValue(response, type);
         }
-        Venue result = command.get();
+        T result = command.get();
         store.saveResponse(actor, operation, key, json.writeValueAsString(result));
         return result;
     }
@@ -195,4 +286,6 @@ class ManageOwnerOnboarding implements OwnerOnboarding {
     }
 
     private record ReviewCommand(long version, Decision decision, String reason) {}
+    private record EditCommand(long version, Edit edit) {}
+    private record CourtCommand(String name, List<UUID> sportIds) {}
 }

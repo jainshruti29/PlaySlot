@@ -135,7 +135,7 @@ class FlywayMigrationIT {
             ownership.assign(booking, customer.userId());
             ownership.assign(venue, owner.userId());
             String payment = "/api/v1/bookings/" + booking + "/payment-orders";
-            String courts = "/api/v1/venues/" + venue + "/courts";
+            String courts = "/api/v1/courts/" + venue + "/maintenance-blocks";
             String administration = "/api/v1/admin/authorization-check";
 
             assertAuthFailure(call(client, "POST", payment, null), "INVALID_ACCESS_TOKEN");
@@ -219,7 +219,7 @@ class FlywayMigrationIT {
         @PreAuthorize("@resourceAccess.isCustomerOwner(authentication, @ownershipFixtures.owner(#id))")
         public void payment(@PathVariable UUID id) {}
 
-        @PostMapping("/api/v1/venues/{id}/courts")
+        @PostMapping("/api/v1/courts/{id}/maintenance-blocks")
         @PreAuthorize("@resourceAccess.isVenueOwner(authentication, @ownershipFixtures.owner(#id))")
         public void courts(@PathVariable UUID id) {}
 
@@ -893,7 +893,56 @@ class FlywayMigrationIT {
                 String.class, venueId)).containsExactly("VENUE_CREATED", "VENUE_SUBMITTED", "VENUE_APPROVED");
             assertThat(jdbc.queryForObject("SELECT actor_id FROM venue.onboarding_audit "
                 + "WHERE venue_id = ? AND action = 'VENUE_APPROVED'", UUID.class, venueId)).isEqualTo(reviewer.userId());
+            verifyVenuePublication(client, owner, unrelated, venueId);
         }
+    }
+
+    private void verifyVenuePublication(HttpClient client, SignInFixture owner, SignInFixture outsider, UUID venueId)
+        throws Exception {
+        String resource = "/api/v1/venues/" + venueId;
+        String lifecycle = "/api/v1/partner/venues/" + venueId + "/lifecycle";
+        String publish = "{\"action\":\"PUBLISH\",\"expectedVersion\":2}";
+        String ownerToken = owner.access();
+        assertThat(call(client, "GET", resource, null).statusCode()).isEqualTo(404);
+        assertThat(venueCommand(client, lifecycle, outsider.access(), "foreign", publish).statusCode()).isEqualTo(404);
+        assertThat(venueCommand(client, lifecycle, ownerToken, "publish", publish).statusCode()).isEqualTo(409);
+        assertThat(venueRequest(client, "PATCH", resource, outsider.access(), "foreign-edit",
+            "{\"name\":\"Other\",\"expectedVersion\":2}").statusCode()).isEqualTo(404);
+        assertThat(venueRequest(client, "PATCH", resource, ownerToken, "partial",
+            "{\"latitude\":13,\"expectedVersion\":2}").statusCode()).isEqualTo(400);
+        assertThat(venueRequest(client, "PATCH", resource, ownerToken, "range",
+            "{\"latitude\":91,\"longitude\":77.6,\"expectedVersion\":2}").statusCode()).isEqualTo(400);
+        assertThat(venueRequest(client, "PATCH", resource, ownerToken, "address",
+            """
+            {"expectedVersion":2,"address":{"line1":"1 Court Road","locality":"Bengaluru",
+            "region":"Karnataka","postalCode":"BAD","countryCode":"IN"}}
+            """).statusCode()).isEqualTo(400);
+        UUID sport = jdbc.queryForObject("SELECT id FROM catalog.sports WHERE code = 'tennis'", UUID.class);
+        String courtInput = "{\"name\":\"Court 1\",\"sportIds\":[\"%s\"]}".formatted(sport);
+        var created = venueCommand(client, resource + "/courts", ownerToken, "court", courtInput);
+        assertThat(created.statusCode()).isEqualTo(201);
+        assertThat(venueCommand(client, resource + "/courts", ownerToken, "court", courtInput).body())
+            .isEqualTo(created.body());
+        String courtId = JsonPath.read(created.body(), "$.courtId");
+        assertThat(venueCommand(client, lifecycle, ownerToken, "publish", publish).statusCode()).isEqualTo(200);
+        var publicVenue = call(client, "GET", resource, null);
+        assertThat(publicVenue.statusCode()).isEqualTo(200);
+        assertThat(publicVenue.body()).contains("Court Park").doesNotContain("approvalState", "publicationState", "version");
+        assertThat(venueRequest(client, "PATCH", resource, ownerToken, "published-edit",
+            "{\"name\":\"Blocked\",\"expectedVersion\":3}").statusCode()).isEqualTo(409);
+        assertThat(venueCommand(client, lifecycle, ownerToken, "withdraw",
+            "{\"action\":\"WITHDRAW\",\"expectedVersion\":3}").statusCode()).isEqualTo(200);
+        assertThat(call(client, "GET", resource, null).statusCode()).isEqualTo(404);
+        assertThat(jdbc.queryForObject("""
+            SELECT count(*) FROM catalog.courts c JOIN booking.court_inventory_gates g ON g.court_id = c.id
+            WHERE c.venue_id = ? AND c.id = ?
+            """, Integer.class, venueId, UUID.fromString(courtId))).isEqualTo(1);
+        var edited = venueRequest(client, "PATCH", resource, ownerToken, "edit",
+            "{\"name\":\" Renovated Court Park \",\"latitude\":12.9,\"longitude\":77.7,\"expectedVersion\":4}");
+        assertThat(edited.statusCode()).isEqualTo(200);
+        assertThat(edited.body()).contains("Renovated Court Park", "NOT_SUBMITTED", "WITHDRAWN");
+        assertThat(venueCommand(client, lifecycle, ownerToken, "republish",
+            "{\"action\":\"PUBLISH\",\"expectedVersion\":5}").statusCode()).isEqualTo(409);
     }
 
     private void grantOnboardingReviewer(UUID userId) {
@@ -904,9 +953,14 @@ class FlywayMigrationIT {
 
     private HttpResponse<String> venueCommand(HttpClient client, String path, String token, String key, String body)
         throws Exception {
+        return venueRequest(client, "POST", path, token, key, body);
+    }
+
+    private HttpResponse<String> venueRequest(HttpClient client, String method, String path, String token, String key,
+                                              String body) throws Exception {
         var request = HttpRequest.newBuilder(uri(path)).header("Content-Type", "application/json")
             .header("Authorization", "Bearer " + token).header("Idempotency-Key", key)
-            .POST(HttpRequest.BodyPublishers.ofString(body)).build();
+            .method(method, HttpRequest.BodyPublishers.ofString(body)).build();
         return client.send(request, HttpResponse.BodyHandlers.ofString());
     }
 
@@ -915,7 +969,7 @@ class FlywayMigrationIT {
         assertThat(jdbc.queryForList("""
             SELECT version FROM flyway.flyway_schema_history
             WHERE success AND version IS NOT NULL ORDER BY installed_rank
-            """, String.class)).startsWith("1", "2", "3", "4", "5", "6", "7", "8");
+            """, String.class)).startsWith("1", "2", "3", "4", "5", "6", "7", "8", "9");
         assertThat(jdbc.queryForList("""
             SELECT extname FROM pg_extension WHERE extname IN ('postgis', 'btree_gist')
             """, String.class)).containsExactlyInAnyOrder("postgis", "btree_gist");

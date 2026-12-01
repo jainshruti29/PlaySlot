@@ -10,10 +10,15 @@ public interface OwnerOnboarding {
                  List<String> amenities) {}
     record Venue(UUID venueId, String name, Address address, double latitude, double longitude, String venueTimeZone,
                  List<String> amenities, List<String> media, String publicationState, String approvalState, long version) {}
+    record PublicVenue(UUID venueId, String name, Address address, double latitude, double longitude, String venueTimeZone,
+                       List<String> amenities, List<String> media) {}
+    record Edit(String name, Address address, Double latitude, Double longitude, List<String> amenities) {}
+    record Court(UUID courtId, UUID venueId, String name, List<UUID> sportIds, String status, long version) {}
+    enum Lifecycle { SUBMIT, PUBLISH, WITHDRAW }
     enum Decision { APPROVE, REQUEST_CHANGES }
     enum ApplicationDecision { APPROVE, REJECT }
     enum Failure { FORBIDDEN, MISSING, STATE_CONFLICT, VERSION_CONFLICT, PARTNER_APPROVAL_REQUIRED,
-        IDEMPOTENCY_MISMATCH, INVALID_AMENITY }
+        IDEMPOTENCY_MISMATCH, INVALID_AMENITY, INVALID_SPORT, COURTS_CHANGED }
 
     final class Rejected extends RuntimeException {
         private final Failure failure;
@@ -30,6 +35,9 @@ public interface OwnerOnboarding {
     Venue create(UUID actor, Draft draft, String key);
     Venue memberVenue(UUID actor, UUID venueId);
     Venue reviewVenue(UUID actor, UUID venueId);
-    Venue submit(UUID actor, UUID venueId, long version, String key);
+    Venue lifecycle(UUID actor, UUID venueId, Lifecycle action, long version, String key);
     Venue decide(UUID actor, UUID venueId, long version, Decision decision, String reason, String key);
+    Venue edit(UUID actor, UUID venueId, long version, Edit update, String key);
+    PublicVenue publicVenue(UUID venueId);
+    Court createCourt(UUID actor, UUID venueId, String name, List<UUID> sportIds, String key);
 }

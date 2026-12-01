@@ -56,6 +56,9 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
             case IDEMPOTENCY_MISMATCH -> new ApiProblemException(HttpStatus.CONFLICT, "IDEMPOTENCY_MISMATCH",
                 "The idempotency key was used for another request.");
             case INVALID_AMENITY -> new ApiProblemException(HttpStatus.BAD_REQUEST, "VALIDATION_ERROR", "Use active amenity codes.");
+            case INVALID_SPORT -> new ApiProblemException(HttpStatus.BAD_REQUEST, "INVALID_SPORT", "Use enabled sport IDs.");
+            case COURTS_CHANGED -> new ApiProblemException(HttpStatus.CONFLICT, "VENUE_COURTS_CHANGED",
+                "Court configuration changed. Retry the request.");
         };
         return handleApiProblem(problem, request);
     }
