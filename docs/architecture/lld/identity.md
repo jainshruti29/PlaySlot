@@ -84,7 +84,15 @@ The API is stateless and accepts credentials the browser must explicitly attach.
 | Family `EXPIRED` | Derived when idle or absolute expiry is reached. Further refreshes fail. |
 | Family `REVOKED` | Terminal. Further access and refresh checks fail. |
 
-Email verification and enrollment, credential recovery UX, inactivity controls, and user deletion are outside this slice. Rate limits address repeated invalid credentials without adding a permanent lockout state.
+Credential recovery UI, inactivity controls, and user deletion are outside this slice.
+
+## Email verification and recovery
+
+Both flows accept JSON. Request a code by posting `{"email":"..."}` to `/api/v1/auth/email-verification/request` or `/api/v1/auth/password-reset/request`. A well-formed request returns an empty `202` for known, unknown, ineligible, and throttled accounts. The server queues eligibility checks and SMTP delivery. Verification is explicitly requested. Existing sign-in eligibility continues to depend on the account's active status.
+
+Post `{"token":"..."}` to `/api/v1/auth/email-verification/confirm`, or include `password` and post to `/api/v1/auth/password-reset/confirm`. Successful confirmation returns `204`. Invalid, expired, used, or throttled codes receive a generic `400 INVALID_CHALLENGE`. Verification expires after 60 minutes and reset after 15 minutes. PostgreSQL stores SHA-256 digests of random 256-bit codes, bound to the account and purpose. Issuing a new code supersedes the previous one for that purpose. Single-use consumption and the account update share a transaction. A password change revokes all refresh families for the account and therefore invalidates their access tokens.
+
+PostgreSQL enforces fixed 15-minute windows across backend instances. Requests have a limit of three per normalized email and purpose and 30 per source address. Confirmations have a separate 30-per-source limit. Source identity is the server-resolved remote address. Configure trusted client address resolution at the edge before deploying behind a proxy. SMTP delivery uses a bounded in-process queue. Failed or interrupted delivery requires a fresh request. Production operations should prune expired challenge and rate-limit rows and monitor mail delivery without recording codes.
 
 ## Approval and implementation verification
 

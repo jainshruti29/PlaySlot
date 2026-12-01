@@ -53,7 +53,11 @@ class SecurityConfiguration {
             paths.matcher(HttpMethod.POST, "/api/v1/auth/register"),
             paths.matcher(HttpMethod.POST, "/api/v1/auth/login"),
             paths.matcher(HttpMethod.POST, "/api/v1/auth/refresh"),
-            paths.matcher(HttpMethod.POST, "/api/v1/auth/logout"));
+            paths.matcher(HttpMethod.POST, "/api/v1/auth/logout"),
+            paths.matcher(HttpMethod.POST, "/api/v1/auth/email-verification/request"),
+            paths.matcher(HttpMethod.POST, "/api/v1/auth/email-verification/confirm"),
+            paths.matcher(HttpMethod.POST, "/api/v1/auth/password-reset/request"),
+            paths.matcher(HttpMethod.POST, "/api/v1/auth/password-reset/confirm"));
         var bearer = new DefaultBearerTokenResolver();
         bearer.setAllowFormEncodedBodyParameter(false);
         bearer.setAllowUriQueryParameter(false);

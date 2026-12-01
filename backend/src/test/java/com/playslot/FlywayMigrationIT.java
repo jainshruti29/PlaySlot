@@ -572,11 +572,103 @@ class FlywayMigrationIT {
     }
 
     @Test
+    void verifiesEmailUsingMailpitAndRejectsReuse() throws Exception {
+        try (var client = HttpClient.newHttpClient()) {
+            var account = registerAndLogin(client);
+            assertThat(requestChallenge(client, "email-verification", account.email()).statusCode()).isEqualTo(202);
+            String code = mailpitCode(client, account.email());
+            var confirm = challengeConfirmation("email-verification", code, null);
+            assertThat(client.send(confirm, HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(204);
+            assertThat(client.send(confirm, HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(400);
+            assertThat(jdbc.queryForObject("SELECT email_verified_at IS NOT NULL FROM identity.users WHERE id = ?",
+                Boolean.class, account.userId())).isTrue();
+            var known = requestChallenge(client, "email-verification", account.email());
+            var unknown = requestChallenge(client, "email-verification", UUID.randomUUID() + "@example.test");
+            assertThat(unknown.statusCode()).isEqualTo(known.statusCode()).isEqualTo(202);
+            assertThat(unknown.body()).isEqualTo(known.body()).isEmpty();
+        }
+    }
+
+    @Test
+    void resetsPasswordOnceAndRevokesEverySession() throws Exception {
+        try (var client = HttpClient.newHttpClient()) {
+            var account = registerAndLogin(client);
+            var second = login(client, account.email(), LOGIN_PASSWORD);
+            assertThat(second.statusCode()).isEqualTo(200);
+            assertThat(requestChallenge(client, "password-reset", account.email()).statusCode()).isEqualTo(202);
+            String code = mailpitCode(client, account.email());
+            var wrongPurpose = challengeConfirmation("email-verification", code, null);
+            assertThat(client.send(wrongPurpose, HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(400);
+            String password = "different test password";
+            var request = challengeConfirmation("password-reset", code, password);
+            var left = client.sendAsync(request, HttpResponse.BodyHandlers.ofString());
+            var right = client.sendAsync(request, HttpResponse.BodyHandlers.ofString());
+            assertThat(List.of(left.get().statusCode(), right.get().statusCode())).containsExactlyInAnyOrder(204, 400);
+            assertAuthFailure(me(client, account.access()), "INVALID_ACCESS_TOKEN");
+            assertAuthFailure(me(client, JsonPath.read(second.body(), "$.accessToken")), "INVALID_ACCESS_TOKEN");
+            assertAuthFailure(refresh(client, account.refresh()), "INVALID_CREDENTIALS");
+            assertAuthFailure(login(client, account.email(), LOGIN_PASSWORD), "INVALID_CREDENTIALS");
+            assertThat(login(client, account.email(), password).statusCode()).isEqualTo(200);
+        }
+    }
+
+    @Test
+    void rejectsExpiredCodeAndCapsRequestsWithoutChangingPublicResponse() throws Exception {
+        try (var client = HttpClient.newHttpClient()) {
+            var account = registerAndLogin(client);
+            assertThat(requestChallenge(client, "password-reset", account.email()).statusCode()).isEqualTo(202);
+            String code = mailpitCode(client, account.email());
+            jdbc.update("""
+                UPDATE identity.account_challenges SET issued_at = now() - interval '16 minutes',
+                    expires_at = now() - interval '1 minute' WHERE user_id = ?
+                """, account.userId());
+            var expired = challengeConfirmation("password-reset", code, "unused test password");
+            assertThat(client.send(expired, HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(400);
+            for (int attempt = 0; attempt < 4; attempt++) {
+                assertThat(requestChallenge(client, "password-reset", account.email()).statusCode()).isEqualTo(202);
+            }
+            byte[] bucket = MessageDigest.getInstance("SHA-256").digest(
+                ("RESET_PASSWORD:email:" + account.email()).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            assertThat(jdbc.queryForObject("SELECT attempts FROM identity.challenge_limits WHERE bucket = ?",
+                Integer.class, bucket)).isBetween(1, 3);
+            assertThat(login(client, account.email(), LOGIN_PASSWORD).statusCode()).isEqualTo(200);
+        }
+    }
+
+    private HttpResponse<String> requestChallenge(HttpClient client, String flow, String email) throws Exception {
+        return client.send(jsonRequest("/api/v1/auth/" + flow + "/request",
+            "{\"email\":\"%s\"}".formatted(email)), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private HttpRequest challengeConfirmation(String flow, String code, String password) {
+        String body = password == null ? "{\"token\":\"%s\"}".formatted(code)
+            : "{\"token\":\"%s\",\"password\":\"%s\"}".formatted(code, password);
+        return jsonRequest("/api/v1/auth/" + flow + "/confirm", body);
+    }
+
+    private String mailpitCode(HttpClient client, String email) throws Exception {
+        String query = java.net.URLEncoder.encode("to:" + email, java.nio.charset.StandardCharsets.UTF_8);
+        URI url = URI.create(requiredEnvironmentVariable("PLAYSLOT_CI_MAILPIT_URL") + "/view/latest.txt?query=" + query);
+        var request = HttpRequest.newBuilder(url).timeout(java.time.Duration.ofSeconds(3)).GET().build();
+        for (int attempt = 0; attempt < 40; attempt++) {
+            var response = client.send(request, HttpResponse.BodyHandlers.ofString());
+            if (response.statusCode() == 200) {
+                var match = java.util.regex.Pattern.compile("PlaySlot code: ([A-Za-z0-9_-]{43})").matcher(response.body());
+                if (match.find()) {
+                    return match.group(1);
+                }
+            }
+            Thread.sleep(250);
+        }
+        throw new AssertionError("The expected code was not delivered to Mailpit");
+    }
+
+    @Test
     void appliesMigrationsAndEnablesExtensionsOnCleanPostgresql() {
         assertThat(jdbc.queryForList("""
             SELECT version FROM flyway.flyway_schema_history
             WHERE success AND version IS NOT NULL ORDER BY installed_rank
-            """, String.class)).startsWith("1", "2", "3");
+            """, String.class)).startsWith("1", "2", "3", "4");
         assertThat(jdbc.queryForList("""
             SELECT extname FROM pg_extension WHERE extname IN ('postgis', 'btree_gist')
             """, String.class)).containsExactlyInAnyOrder("postgis", "btree_gist");

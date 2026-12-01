@@ -41,6 +41,8 @@ Build and verify the backend from `backend/` with `mvn clean verify`. The standa
 
 Generate a local signing key in the shell that will start the backend. In PowerShell use `$env:PLAYSLOT_JWT_SECRET_BASE64 = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))`. In Bash use `export PLAYSLOT_JWT_SECRET_BASE64="$(openssl rand -base64 32)"`. Each command generates a new key. Keep the deployed key stable in your secret manager and use a separate key for each environment.
 
+Email verification and password reset send codes to the local Mailpit service on port 1025 by default. Open [Mailpit](http://127.0.0.1:8025/) to read messages and submit their codes through the [identity API](docs/architecture/lld/identity.md#email-verification-and-recovery). Set `PLAYSLOT_SMTP_PORT` if you changed the published SMTP port. The `ci-migrations` profile also needs a disposable Mailpit instance with `PLAYSLOT_CI_MAILPIT_URL` pointing to its HTTP endpoint.
+
 ### Frontend
 
 From the repository root, run:

@@ -36,7 +36,7 @@ class CustomerRegistrationController {
 
     record RegistrationRequest(
         @NotBlank @Email @Size(max = 254) @Pattern(regexp = "[!-?A-~]+@[!-?A-~]+") String email,
-        @NotBlank @Pattern(regexp = "[^\\p{Cs}\\x00]{15,128}") String password
+        @NotBlank @Pattern(regexp = AccountRecoveryController.PASSWORD_PATTERN) String password
     ) {
         RegistrationRequest {
             email = email == null ? null : email.strip();
