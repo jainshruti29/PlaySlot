@@ -1112,7 +1112,7 @@ class FlywayMigrationIT {
         assertThat(jdbc.queryForList("""
             SELECT version FROM flyway.flyway_schema_history
             WHERE success AND version IS NOT NULL ORDER BY installed_rank
-            """, String.class)).startsWith("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12");
+            """, String.class)).startsWith("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13");
         assertThat(jdbc.queryForList("""
             SELECT extname FROM pg_extension WHERE extname IN ('postgis', 'btree_gist')
             """, String.class)).containsExactlyInAnyOrder("postgis", "btree_gist");
@@ -1232,7 +1232,7 @@ class FlywayMigrationIT {
         UUID venueId = createVenue();
         UUID userId = createUser("venue-owner@example.test").id();
         UUID sportId = jdbc.queryForObject("SELECT id FROM catalog.sports WHERE code = 'tennis'", UUID.class);
-        String amenity = "PARKING";
+        String amenity = "TEST_AMENITY";
         UUID mediaId = UUID.randomUUID();
         entityManager.persist(new AmenityEntity(amenity, NOW));
         entityManager.flush();

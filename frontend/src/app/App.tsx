@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import ArrowForwardRounded from '@mui/icons-material/ArrowForwardRounded';
 import CalendarMonthOutlined from '@mui/icons-material/CalendarMonthOutlined';
 import ChevronRightRounded from '@mui/icons-material/ChevronRightRounded';
@@ -20,6 +20,8 @@ import { Link, NavLink, Navigate, Outlet, Route, Routes, useLocation } from 'rea
 import BackendStatus from './BackendStatus';
 import AuthPage from '../auth/AuthPage';
 import { session, useSession } from '../auth/session';
+
+const VenueDashboard = lazy(() => import('../venue/VenueDashboard'));
 
 const sections = [
   {
@@ -263,7 +265,15 @@ export default function App() {
                 <Route
                   key={section.path}
                   path={section.path}
-                  element={<SectionPage section={section} />}
+                  element={
+                    section.path === '/venues' ? (
+                      <Suspense fallback={<p role="status">Loading venue management…</p>}>
+                        <VenueDashboard />
+                      </Suspense>
+                    ) : (
+                      <SectionPage section={section} />
+                    )
+                  }
                 />
               ))}
             </Route>

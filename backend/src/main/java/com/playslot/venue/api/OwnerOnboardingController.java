@@ -144,6 +144,16 @@ class OwnerOnboardingController {
         return privateResponse(onboarding.memberVenue(id(actor), venueId));
     }
 
+    @GetMapping("/partner/venues")
+    ResponseEntity<List<OwnerOnboarding.Summary>> memberVenues(Authentication actor) {
+        return privateResponse(onboarding.memberVenues(id(actor)));
+    }
+
+    @GetMapping("/partner/venue-options")
+    ResponseEntity<OwnerOnboarding.Options> options(Authentication actor) {
+        return privateResponse(onboarding.options(id(actor)));
+    }
+
     @GetMapping("/admin/venues/{venueId}")
     ResponseEntity<Venue> reviewVenue(Authentication actor, @PathVariable UUID venueId) {
         return privateResponse(onboarding.reviewVenue(id(actor), venueId));

@@ -43,6 +43,7 @@ interface RequestOptions<TResponse, TBody> {
   headers?: HeadersInit;
   signal?: AbortSignal;
   timeoutMs?: number;
+  responseType?: 'blob';
 }
 
 interface BackendHealth {
@@ -79,6 +80,7 @@ async function execute<TResponse, TBody>(
     headers,
     signal,
     timeoutMs,
+    responseType,
   }: RequestOptions<TResponse, TBody>,
   fetcher: typeof fetch,
 ): Promise<TResponse> {
@@ -91,11 +93,13 @@ async function execute<TResponse, TBody>(
 
   const requestHeaders = new Headers(headers);
   requestHeaders.set('Accept', 'application/json, application/problem+json');
-  const requestBody = body === undefined ? undefined : JSON.stringify(body);
+  const requestBody =
+    body instanceof FormData ? body : body === undefined ? undefined : JSON.stringify(body);
   const timeout = timeoutMs === undefined ? undefined : AbortSignal.timeout(timeoutMs);
   const requestSignal =
     signal && timeout ? AbortSignal.any([signal, timeout]) : (signal ?? timeout);
-  if (requestBody !== undefined) requestHeaders.set('Content-Type', 'application/json');
+  if (requestBody !== undefined && !(body instanceof FormData))
+    requestHeaders.set('Content-Type', 'application/json');
 
   let response: Response;
   try {
@@ -118,7 +122,9 @@ async function execute<TResponse, TBody>(
   const correlationId = response.headers.get('X-Correlation-ID') ?? undefined;
   let payload: unknown;
   try {
-    if (response.status === 202 && response.ok) {
+    if (response.ok && responseType === 'blob') {
+      payload = await response.blob();
+    } else if (response.status === 202 && response.ok) {
       const text = await response.text();
       if (text.trim()) payload = JSON.parse(text) as unknown;
     } else if (response.status !== 204 && response.status !== 205) {

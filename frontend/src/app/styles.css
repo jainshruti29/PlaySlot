@@ -417,6 +417,102 @@ a {
   color: var(--green);
 }
 
+.venue-dashboard h1,
+.venue-panel h2,
+.venue-banner h2 {
+  margin: 0 0 12px;
+}
+.venue-dashboard h1 {
+  font-size: clamp(1.9rem, 4vw, 3rem);
+  letter-spacing: -0.055em;
+}
+.venue-stack,
+.venue-form,
+.venue-windows {
+  display: grid;
+  gap: 16px;
+}
+.venue-panel,
+.venue-banner {
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: #fff;
+  padding: clamp(16px, 3vw, 26px);
+}
+.venue-panel > p {
+  color: var(--muted);
+}
+.venue-panel > form + form {
+  margin-top: 16px;
+}
+.venue-fields,
+.venue-photos {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 14px;
+}
+.venue-toolbar,
+.venue-banner,
+.venue-tabs,
+.venue-badges,
+.venue-window {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+}
+.venue-toolbar > :first-child {
+  min-width: min(100%, 220px);
+}
+.venue-banner {
+  justify-content: space-between;
+  background: #eaf2e7;
+}
+.venue-banner p {
+  margin: 0;
+  color: var(--muted);
+}
+.venue-badges {
+  text-transform: capitalize;
+}
+.venue-form {
+  margin-top: 12px;
+}
+.venue-form > button {
+  justify-self: start;
+}
+.venue-choices,
+.venue-window {
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.venue-choices legend,
+.venue-window legend {
+  font-weight: 750;
+}
+.venue-photos figure {
+  margin: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.venue-photos img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 3 / 2;
+  object-fit: cover;
+}
+.venue-photos figcaption {
+  padding: 8px 12px;
+}
+.venue-file {
+  display: grid;
+  gap: 8px;
+  font-weight: 750;
+}
+
 @media (max-width: 900px) {
   .workspace {
     display: block;

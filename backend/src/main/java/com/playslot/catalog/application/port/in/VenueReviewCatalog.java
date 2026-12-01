@@ -11,10 +11,15 @@ public interface VenueReviewCatalog {
     record Venue(UUID venueId, String name, Address address, double latitude, double longitude, String venueTimeZone,
                  List<String> amenities, List<Photo> media, String publicationState, String approvalState, long version) {}
     record Photo(UUID mediaId, String altText, String contentType) {}
+    record Summary(UUID venueId, String name, String publicationState, String approvalState) {}
+    record SportOption(UUID id, String name) {}
+    record Options(List<SportOption> sports, List<String> amenities) {}
     record Edit(String name, Address address, Double latitude, Double longitude, List<String> amenities) {}
 
     Venue create(UUID id, Draft draft);
     Optional<Venue> find(UUID id, boolean lock);
+    List<Summary> summaries(List<UUID> venueIds);
+    Options options();
     Venue transition(UUID id, String state, boolean submitted);
     Venue edit(UUID id, Edit edit);
     Venue setPublication(UUID id, String state);

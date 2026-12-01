@@ -104,6 +104,21 @@ class ManageOwnerOnboarding implements OwnerOnboarding {
     }
 
     @Override
+    @PreAuthorize("hasRole('PARTNER') && @resourceAccess.isSelf(authentication, #actor)")
+    public List<Summary> memberVenues(UUID actor) {
+        return catalog.summaries(store.venuesFor(actor)).stream()
+            .map(row -> new Summary(row.venueId(), row.name(), row.publicationState(), row.approvalState())).toList();
+    }
+
+    @Override
+    @PreAuthorize("hasRole('PARTNER') && @resourceAccess.isSelf(authentication, #actor)")
+    public Options options(UUID actor) {
+        var options = catalog.options();
+        return new Options(options.sports().stream().map(sport -> new SportOption(sport.id(), sport.name())).toList(),
+            options.amenities());
+    }
+
+    @Override
     @PreAuthorize("@resourceAccess.isAdministrator(authentication) && @resourceAccess.isSelf(authentication, #actor)")
     public Venue reviewVenue(UUID actor, UUID venueId) {
         requireReviewer(actor);

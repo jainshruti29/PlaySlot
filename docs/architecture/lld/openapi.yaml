@@ -535,6 +535,64 @@ paths:
             "application/problem+json":
               schema:
                 $ref: "#/components/schemas/Problem"
+  "/partner/venues":
+    get:
+      tags: ["Venues"]
+      operationId: "listMyVenues"
+      description: "List private venue summaries for the caller's active memberships."
+      responses:
+        "200":
+          description: "Venue summaries."
+          content:
+            "application/json":
+              schema:
+                type: "array"
+                items:
+                  type: "object"
+                  required: ["venueId", "name", "publicationState", "approvalState"]
+                  properties:
+                    venueId:
+                      $ref: "#/components/schemas/Venue/properties/venueId"
+                    name:
+                      $ref: "#/components/schemas/Venue/properties/name"
+                    publicationState:
+                      $ref: "#/components/schemas/Venue/properties/publicationState"
+                    approvalState:
+                      $ref: "#/components/schemas/Venue/properties/approvalState"
+        "401":
+          $ref: "#/components/responses/InvalidAccessToken"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  "/partner/venue-options":
+    get:
+      tags: ["Venues"]
+      operationId: "getVenueConfigurationOptions"
+      description: "Read enabled sports and active amenity codes for partner forms."
+      responses:
+        "200":
+          description: "Available catalog options."
+          content:
+            "application/json":
+              schema:
+                type: "object"
+                required: ["sports", "amenities"]
+                properties:
+                  sports:
+                    type: "array"
+                    items:
+                      type: "object"
+                      required: ["id", "name"]
+                      properties:
+                        id:
+                          $ref: "#/components/schemas/Sport/properties/id"
+                        name:
+                          $ref: "#/components/schemas/Sport/properties/name"
+                  amenities:
+                    $ref: "#/components/schemas/VenueAmenityCodes"
+        "401":
+          $ref: "#/components/responses/InvalidAccessToken"
+        "403":
+          $ref: "#/components/responses/Forbidden"
   "/partner/venues/{venueId}":
     get:
       tags: ["Venues"]

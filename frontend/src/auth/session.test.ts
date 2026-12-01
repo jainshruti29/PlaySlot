@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createSession } from './session';
+import { ApiError } from '../api/client';
 
 function fixture() {
   const pair = { accessToken: 'access', refreshToken: 'refresh', expiresIn: 600 };
@@ -9,6 +10,7 @@ function fixture() {
     email: 'owner@example.test',
     displayName: null,
     emailVerified: false,
+    platformRoles: ['CUSTOMER'],
   };
   const api = {
     login: vi.fn(async () => pair),
@@ -24,6 +26,25 @@ afterEach(() => {
 });
 
 describe('in-memory authentication session', () => {
+  it('refreshes a rejected bearer token and retries the authorized request once', async () => {
+    const { session, api } = fixture();
+    await session.login('owner@example.test', 'password');
+    const request = vi
+      .fn<(token: string) => Promise<string>>()
+      .mockRejectedValueOnce(
+        new ApiError({
+          kind: 'http',
+          status: 401,
+          code: 'INVALID_ACCESS_TOKEN',
+          message: 'Expired',
+        }),
+      )
+      .mockResolvedValueOnce('venue');
+    await expect(session.authorized(request)).resolves.toBe('venue');
+    expect(api.refresh).toHaveBeenCalledExactlyOnceWith('refresh');
+    expect(request.mock.calls).toEqual([['access'], ['next-access']]);
+    await session.logout();
+  });
   it('loads the authenticated profile and rotates the timer-managed session once', async () => {
     vi.useFakeTimers();
     const { api, session, profile } = fixture();

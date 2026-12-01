@@ -87,6 +87,24 @@ class PostgresVenueReviewCatalog implements VenueReviewCatalog {
     }
 
     @Override
+    public List<Summary> summaries(List<UUID> venueIds) {
+        if (venueIds.isEmpty()) return List.of();
+        String ids = venueIds.stream().map(UUID::toString).collect(java.util.stream.Collectors.joining(",", "{", "}"));
+        return jdbc.query("""
+            SELECT id, name, publication_state, approval_state FROM catalog.venues
+            WHERE id = ANY(CAST(? AS uuid[])) ORDER BY name, id
+            """, (row, index) -> new Summary(row.getObject(1, UUID.class), row.getString(2), row.getString(3),
+                row.getString(4)), ids);
+    }
+
+    @Override
+    public Options options() {
+        return new Options(jdbc.query("SELECT id, name FROM catalog.sports WHERE enabled ORDER BY name, id",
+            (row, index) -> new SportOption(row.getObject(1, UUID.class), row.getString(2))),
+            jdbc.queryForList("SELECT code FROM catalog.amenities WHERE active ORDER BY code", String.class));
+    }
+
+    @Override
     public Venue edit(UUID id, Edit edit) {
         jdbc.update("""
             UPDATE catalog.venues SET name = coalesce(?, name), version = version + 1,

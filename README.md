@@ -63,6 +63,8 @@ Run `npm test`, `npm run lint`, `npm run format:check`, and `npm run build` from
 
 Open `/register` to create an account, then sign in at `/login`. The account page offers email verification, and `/recover` starts password recovery. Read local verification and recovery codes in Mailpit while running the backend and frontend. Browser sessions live in tab memory, so reloading the page requires signing in again.
 
+Open **Venues** after signing in to apply for venue partner access. After approval, select **Check approval again**. The workspace lets approved partners create a draft, configure amenities and courts, upload photos, set operating hours, and submit the venue for independent review. Publish the venue after approval and after adding an active resource.
+
 ## Git workflow
 
 Use short-lived branches from `main`, link work to a PlaySlot task, and open a pull request for review and squash merging. See [CONTRIBUTING.md](CONTRIBUTING.md) for conventions and verification expectations.

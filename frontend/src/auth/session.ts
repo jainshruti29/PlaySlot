@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { authApi } from './authApi';
+import { ApiError } from '../api/client';
 import type { Profile, Tokens } from './authApi';
 
 interface Session {
@@ -64,6 +65,26 @@ export function createSession(api: SessionApi) {
       return () => listeners.delete(listener);
     },
     getSnapshot: () => snapshot,
+    async authorized<T>(request: (token: string) => Promise<T>): Promise<T> {
+      const attempt = version;
+      const access = tokens?.accessToken;
+      if (!access)
+        throw new ApiError({
+          kind: 'http',
+          status: 401,
+          code: 'INVALID_ACCESS_TOKEN',
+          message: 'Sign in to continue.',
+        });
+      try {
+        return await request(access);
+      } catch (error) {
+        if (!(error instanceof ApiError) || error.status !== 401 || attempt !== version)
+          throw error;
+        if (tokens?.accessToken === access) await refresh();
+        if (attempt !== version || !tokens) throw error;
+        return request(tokens.accessToken);
+      }
+    },
     async login(email: string, password: string) {
       const attempt = ++version;
       const pair = await api.login(email, password);

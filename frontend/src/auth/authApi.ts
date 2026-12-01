@@ -11,6 +11,7 @@ export interface Profile {
   email: string;
   displayName: string | null;
   emailVerified: boolean;
+  platformRoles: string[];
 }
 
 type Challenge = 'password-reset' | 'email-verification';
@@ -39,16 +40,18 @@ function tokens(value: unknown): Tokens {
 }
 
 function profile(value: unknown): Profile {
-  const { accountId, email, displayName, emailVerified } = record(value);
+  const { accountId, email, displayName, emailVerified, platformRoles } = record(value);
   if (
     typeof accountId !== 'string' ||
     typeof email !== 'string' ||
     (displayName !== null && typeof displayName !== 'string') ||
-    typeof emailVerified !== 'boolean'
+    typeof emailVerified !== 'boolean' ||
+    !Array.isArray(platformRoles) ||
+    !platformRoles.every((role): role is string => typeof role === 'string')
   ) {
     throw new Error('Invalid profile.');
   }
-  return { accountId, email, displayName, emailVerified };
+  return { accountId, email, displayName, emailVerified, platformRoles };
 }
 
 const empty = (value: unknown) => {

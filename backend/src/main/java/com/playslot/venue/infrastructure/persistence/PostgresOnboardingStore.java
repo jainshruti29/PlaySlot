@@ -1,6 +1,7 @@
 package com.playslot.venue.infrastructure.persistence;
 
 import java.util.Optional;
+import java.util.List;
 import java.util.UUID;
 
 import com.playslot.venue.application.port.out.OnboardingStore;
@@ -57,6 +58,13 @@ class PostgresOnboardingStore implements OnboardingStore {
             INSERT INTO venue.venue_memberships (venue_id, user_id, venue_role, granted_by, created_at, updated_at)
             VALUES (?, ?, 'OWNER', ?, now(), now())
             """, venueId, userId, userId);
+    }
+
+    @Override
+    public List<UUID> venuesFor(UUID userId) {
+        return jdbc.queryForList("""
+            SELECT venue_id FROM venue.venue_memberships WHERE user_id = ? AND revoked_at IS NULL ORDER BY venue_id
+            """, UUID.class, userId);
     }
 
     @Override

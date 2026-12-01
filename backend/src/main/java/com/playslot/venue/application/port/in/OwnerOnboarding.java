@@ -13,6 +13,9 @@ public interface OwnerOnboarding {
     record PublicVenue(UUID venueId, String name, Address address, double latitude, double longitude, String venueTimeZone,
                        List<String> amenities, List<PhotoLink> media) {}
     record PhotoLink(UUID mediaId, String url, String altText) {}
+    record Summary(UUID venueId, String name, String publicationState, String approvalState) {}
+    record SportOption(UUID id, String name) {}
+    record Options(List<SportOption> sports, List<String> amenities) {}
     record Edit(String name, Address address, Double latitude, Double longitude, List<String> amenities) {}
     record Court(UUID courtId, UUID venueId, String name, List<UUID> sportIds, String status, long version,
                  String resourceType, String surface, Integer capacity, Boolean indoor) {
@@ -41,6 +44,8 @@ public interface OwnerOnboarding {
     Application reviewApplication(UUID actor, UUID applicant, ApplicationDecision decision, String reason);
     Venue create(UUID actor, Draft draft, String key);
     Venue memberVenue(UUID actor, UUID venueId);
+    List<Summary> memberVenues(UUID actor);
+    Options options(UUID actor);
     Venue reviewVenue(UUID actor, UUID venueId);
     Venue lifecycle(UUID actor, UUID venueId, Lifecycle action, long version, String key);
     Venue decide(UUID actor, UUID venueId, long version, Decision decision, String reason, String key);

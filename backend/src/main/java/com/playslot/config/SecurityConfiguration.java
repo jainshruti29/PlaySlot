@@ -101,6 +101,7 @@ class SecurityConfiguration {
                 .requestMatchers(HttpMethod.POST, "/api/v1/partner/onboarding").hasRole("CUSTOMER")
                 .requestMatchers(HttpMethod.GET, "/api/v1/partner/onboarding").authenticated()
                 .requestMatchers("/api/v1/partner/venues/**").hasRole("PARTNER")
+                .requestMatchers(HttpMethod.GET, "/api/v1/partner/venues", "/api/v1/partner/venue-options").hasRole("PARTNER")
                 .requestMatchers(HttpMethod.POST, "/api/v1/booking-quotes", "/api/v1/bookings",
                     "/api/v1/bookings/{bookingId}/payment-orders").hasRole("CUSTOMER")
                 .requestMatchers(HttpMethod.POST, "/api/v1/bookings/{bookingId}/cancellations")
