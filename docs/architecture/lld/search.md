@@ -1,0 +1,59 @@
+# PS-043 — Nearby venue discovery
+
+**Status** Proposed for approval. This is a design contract. The [OpenAPI specification](openapi.yaml) describes the request and response shapes, and the [venue lifecycle](venue.md) defines publication eligibility.
+
+## Search API
+
+`GET /api/v1/search/venues` is anonymous and returns at most one item per venue. The server applies visibility and every supplied filter before sorting and pagination.
+
+| Parameter | Semantics |
+|---|---|
+| `latitude`, `longitude` | Required finite WGS84 decimal degrees. Latitude is in [-90, 90], longitude in [-180, 180]. PostGIS point construction uses longitude first. Normalize negative zero and map +180 to -180 for query identity while retaining distance precision. |
+| `radiusMeters` | Inclusive geodesic radius from 1 to 50,000 meters. Default 10,000. |
+| `sportId` | Optional UUID. Match at least one active physical court with an enabled association to that enabled sport. Without a sport, require an active court with at least one enabled sport. A well-formed unknown or disabled sport returns an empty page. |
+| `minPricePaise`, `maxPricePaise` | Inclusive exact integer INR bounds, each 0 to 9,007,199,254,740,991. Compare with the lowest qualifying 60-minute indicative offer at the venue. A range excludes venues with no known price. A lower bound above the upper bound returns `422 INVALID_FILTER_RANGE`. |
+| `amenity` | Repeat for each required active amenity code. All distinct requested codes must match the venue. Accept at most 20 occurrences, with canonical uppercase codes matching the catalog grammar. Deduplicate and sort values for query identity. If any well-formed code is unknown or inactive, return an empty page. |
+| `availableFrom`, `availableTo` | Optional paired UTC instants. Search requires a full 60-minute candidate within `[availableFrom, availableTo)` that is shown as available in the projection. Reject reversed or equal windows and windows longer than seven days with `422 INVALID_FILTER_RANGE`. A missing endpoint returns `400 VALIDATION_ERROR`. |
+| `sort` | `DISTANCE_ASC` (default), `PRICE_ASC`, or `PRICE_DESC`. Unknown prices sort last in either price direction. Equal prices sort by distance, then venue UUID. |
+| `limit`, `cursor` | Default 20, maximum 100. Use the opaque continuation cursor with the same normalized query and page size. |
+
+A candidate is a priced or unpriced 60-minute discovery offer from the same court and sport for the entire interval. Price is the public base charge for that selection, including mandatory venue taxes and excluding customer-specific discounts and checkout fees. Without a requested time window, use the lowest known such offer in the next seven days, anchored to the first page's `asOf` time. With a window, compute the minimum only over offers that meet the availability filter. When a sport is given, price and availability must come from that sport on one eligible court. Use the selected offer's availability for a price-bearing result. Break equal-price offer ties by earliest start time, court UUID, then sport UUID.
+
+A discovery-only request can show a venue before its offer projection exists. In that case the price is null and availability is `UNKNOWN`. Unknown price does not match a price filter. Missing, stale, or unknown availability does not match a time window. With no selected priced offer, return `AVAILABLE` for a matching available offer, `UNAVAILABLE` when the projection covers the evaluated window and has no available offer, or `UNKNOWN` when coverage is incomplete. Treat time hints and prices as estimates and recheck inventory and price in the quote and hold flows.
+
+Example use:
+
+```http
+GET /api/v1/search/venues?latitude=12.9716&longitude=77.5946&radiusMeters=7500&amenity=PARKING&amenity=LIGHTING&maxPricePaise=150000&sort=PRICE_ASC&limit=20
+```
+
+A successful result includes venue ID, display name, rounded distance in meters, optional indicative price, price duration, availability hint, and matched public amenity codes. An empty result is `200` with an empty `items` list and a null cursor. Malformed types, nonfinite coordinates, or syntactically invalid filters return `400 VALIDATION_ERROR`. Bad, expired, or mismatched cursors return `400 INVALID_CURSOR`. A dependency failure that prevents evaluating a requested filter or visibility returns `503`. Keep admin and supplier information, review state, and private media outside this response.
+
+## Visibility and query strategy
+
+1. Construct the origin once as a WGS84 geography point. Start from Catalog's authoritative visibility rows for `APPROVED` and `PUBLISHED` venues. Select candidates with `ST_DWithin(location, origin, radiusMeters, true)` to use the partial GiST index. Compute spheroidal distance for candidates with `ST_Distance(location, origin, true)`. Apply the radius to the unrounded distance and round separately for display. [PostGIS ST_DWithin](https://postgis.net/docs/ST_DWithin.html) · [PostGIS ST_Distance](https://postgis.net/docs/ST_Distance.html)
+2. Check active court and sport membership with an existence query against the Catalog read contract. Match amenities by proving there is no requested code without a corresponding active venue association. Apply these checks before joining offers or ranking.
+3. Search owns its offer projection, which carries venue, court, sport, UTC selection bounds, nullable price, availability, and source revisions. Ingest Pricing and Availability facts monotonically by source revision. Recheck current court and sport eligibility before accepting an offer. Ignore offers past their freshness watermark. Pricing and Availability are pending, so callers using only location and catalog filters can be supported first. Price sorting and price or time filters require the corresponding projection to be available.
+4. Aggregate qualifying offers by venue before applying the price filter. Quantize spheroidal distance to a millimeter integer for the ordering key. For distance order, use `(distanceMm, venueId)`. For price order, use `(priceMissing, sortPrice, distanceMm, venueId)`, where missing is 1, known is 0, and `sortPrice` is the price for ascending order, its negation for descending order, or zero for null. Compare the cursor tuple strictly, read `limit + 1` rows, and return a cursor only if an extra row exists. Use parameterized SQL and select the fixed ordering expression from the validated enum.
+5. Use one read snapshot for each page. Redis is optional and may cache candidate IDs and offer facts, but every returned row must satisfy current Catalog visibility. If Redis is unavailable, use the bounded PostgreSQL query. Avoid logging raw coordinates and cursor payloads. Treat precise location in query strings as sensitive at the edge.
+
+| Access path | Index |
+|---|---|
+| Nearby approved, published venues | Existing `venues_visible_location_idx` GiST on geography with exactly the two visibility predicates. Keep those predicates in the indexed query. |
+| Active courts for candidate venue | Existing `courts_venue_idx (venue_id, status, id)`, court-sports PK `(court_id, sport_id)`, and sports PK. Use `court_sports_sport_idx` when the sport filter is selective. |
+| Required amenities | Existing venue-amenity PK `(venue_id, amenity_code)`, reverse `venue_amenities_code_idx (amenity_code, venue_id)`, and amenity PK for the active check. |
+| Qualifying offers | Proposed Search-owned B-tree `(venue_id, sport_id, starts_at)` and a supporting `(venue_id, starts_at)` for unfiltered sport. Validate range plans and offer fan-out before adding price or availability partial indexes. |
+
+Sort results after exact eligibility and distance checks. Validate the plan with `EXPLAIN (ANALYZE, BUFFERS)` on representative dense and sparse distributions. Avoid treating a small-fixture sequential scan as evidence that the intended index is unusable.
+
+## Cursor and consistency
+
+Encode a version, expiry, first-page UTC anchor, query fingerprint, and last sort tuple in an opaque integrity-protected cursor. Use a search-specific server-managed signing key. Bind the fingerprint to normalized origin, radius, sport, price bounds, amenities, availability window, sort, and page size. Do not include the origin directly in the cursor. A proposed validity period is 15 minutes. A page's `asOf` is its UTC read time. Changes between pages can move results, so the cursor offers stable ties and forward traversal for unchanged data. It does not provide snapshot pagination.
+
+## Implementation verification
+
+- Exercise exact radius boundaries, rounding, longitude/latitude order, poles and antimeridian points.
+- Verify all-of amenities and that inactive venues, courts, sports, and memberships never widen public search visibility. Race withdrawal against an old cache or offer entry.
+- Check inclusive price bounds, zero, null prices, missing availability, and same-court/sport/interval matching. Compare each sorting direction and null ordering.
+- Verify tie-heavy pages, an empty result, malformed and mismatched cursors, and Redis fallback.
+- Capture query plans and latency with realistic candidate density and offer fan-out. API behavior, offer pricing, and performance remain to be verified during implementation.

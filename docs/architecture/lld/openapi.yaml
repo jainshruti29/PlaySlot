@@ -1139,7 +1139,7 @@ paths:
     get:
       tags: ["Search"]
       operationId: "searchVenues"
-      description: "Search published venues by distance, optional sport, indicative price, and optional availability. Supply both availability endpoints or neither. Empty matches return an empty items array. The cursor is bound to the normalized query."
+      description: "Search approved and published venues with an eligible court, then apply sport, price, all requested amenities, and optional availability filters. Provide both availability endpoints or neither. The cursor is bound to the normalized query and page size."
       security: []
       parameters:
         - name: "latitude"
@@ -1161,7 +1161,7 @@ paths:
         - name: "radiusMeters"
           in: "query"
           required: false
-          description: "Search radius."
+          description: "Inclusive spheroidal radius in meters."
           schema:
             type: "integer"
             minimum: 1
@@ -1170,14 +1170,14 @@ paths:
         - name: "sportId"
           in: "query"
           required: false
-          description: "Filter by sport."
+          description: "Match an enabled sport on an active court. Unknown or disabled sport IDs return no matches."
           schema:
             type: "string"
             format: "uuid"
         - name: "minPricePaise"
           in: "query"
           required: false
-          description: "Inclusive lower bound."
+          description: "Inclusive lower bound for the lowest qualifying 60-minute indicative offer."
           schema:
             type: "integer"
             format: "int64"
@@ -1187,13 +1187,34 @@ paths:
         - name: "maxPricePaise"
           in: "query"
           required: false
-          description: "Inclusive upper bound."
+          description: "Inclusive upper bound for the lowest qualifying 60-minute indicative offer."
           schema:
             type: "integer"
             format: "int64"
             minimum: 0
             maximum: 9007199254740991
             description: "Exact INR paise within JavaScript's safe integer range."
+        - name: "amenity"
+          in: "query"
+          required: false
+          style: "form"
+          explode: true
+          description: "Repeat for each required active amenity code. All distinct values must match."
+          schema:
+            type: "array"
+            minItems: 1
+            maxItems: 20
+            items:
+              type: "string"
+              pattern: "^[A-Z][A-Z0-9_]{0,31}$"
+        - name: "sort"
+          in: "query"
+          required: false
+          description: "Price sorts place null prices last, then break ties by distance and venue ID."
+          schema:
+            type: "string"
+            enum: ["DISTANCE_ASC", "PRICE_ASC", "PRICE_DESC"]
+            default: "DISTANCE_ASC"
         - name: "availableFrom"
           in: "query"
           required: false
@@ -1205,7 +1226,7 @@ paths:
         - name: "availableTo"
           in: "query"
           required: false
-          description: "Exclusive availability upper bound."
+          description: "Exclusive availability upper bound. The window may span at most seven days and must contain a full 60-minute offer for a match."
           schema:
             type: "string"
             format: "date-time"
@@ -1225,7 +1246,9 @@ paths:
                     name: "Example Sports Centre"
                     distanceMeters: 840
                     indicativePricePaise: 90000
+                    priceDurationMinutes: 60
                     availabilityHint: "AVAILABLE"
+                    matchedAmenities: ["PARKING", "LIGHTING"]
                 nextCursor: null
                 asOf: "2027-01-02T09:00:00Z"
         "400":
@@ -2465,7 +2488,7 @@ components:
       additionalProperties: false
     VenueSummary:
       type: "object"
-      required: ["venueId", "name", "distanceMeters", "indicativePricePaise", "availabilityHint"]
+      required: ["venueId", "name", "distanceMeters", "indicativePricePaise", "priceDurationMinutes", "availabilityHint", "matchedAmenities"]
       properties:
         venueId:
           type: "string"
@@ -2482,7 +2505,19 @@ components:
           format: "int64"
           minimum: 0
           maximum: 9007199254740991
-          description: "Exact INR paise within JavaScript's safe integer range."
+          description: "Lowest qualifying public base offer in exact INR paise. Null when the price is unknown."
+        priceDurationMinutes:
+          description: "Duration for the indicative price. Null when the price is unknown."
+          type: ["integer", "null"]
+          enum: [60, null]
+        matchedAmenities:
+          type: "array"
+          maxItems: 20
+          uniqueItems: true
+          description: "Active amenity codes matched from the filter. Empty when no amenities were requested."
+          items:
+            type: "string"
+            pattern: "^[A-Z][A-Z0-9_]{0,31}$"
         availabilityHint:
           type: "string"
           enum: ["AVAILABLE", "UNAVAILABLE", "UNKNOWN"]

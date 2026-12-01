@@ -174,6 +174,8 @@ Venue Catalog owns address and coordinates, venue time zone, publication state, 
 
 ## Search
 
+The [nearby discovery design](search.md) defines the current proposed API contract and separates live Catalog visibility checks from Search-owned indicative offers.
+
 ### Components
 
 ```mermaid
@@ -184,7 +186,7 @@ flowchart LR
   search --> catalog["Venue Catalog visibility port"]
   events["Catalog and availability events"] --> projector["Discovery projection handler"]
   projector --> index
-  index --> pg[("Discovery-owned PostgreSQL projection")]
+  index --> pg[("PostGIS Catalog read and Search offer projection")]
   cache --> redis[("Redis")]
 ```
 
@@ -235,7 +237,7 @@ sequenceDiagram
   Search-->>Client: 200 items, nextCursor, asOf
 ```
 
-Discovery owns its read projection and refreshes it using source event versions so older deliveries cannot replace newer records. Bound the radius and page size. Use PostGIS geography distance in meters, `ST_DWithin` for filtering, and distance plus venue ID as a stable order. The opaque cursor binds to the normalized query. New projection updates can change subsequent pages; the cursor provides keyset pagination rather than snapshot isolation. Distance displayed in integer meters can be rounded; cursor ordering uses the same underlying distance expression throughout. Availability and prices are indicative. Confirm current publication for returned candidates if a stale projection might expose withdrawn content. Redis misses and failures fall back to bounded PostgreSQL reads. Return `503` when the database or load limits prevent a safe result, or a valid empty page when there are no matches.
+Discovery owns the offer projection and applies source revisions in order. Search reads authoritative publication and approval from Catalog before paging. Use indexed PostGIS geography radius filtering and stable keyset pagination for distance and price orders. Redis misses and failures fall back to bounded PostgreSQL reads. Availability and prices are indicative.
 
 ## Slots
 
