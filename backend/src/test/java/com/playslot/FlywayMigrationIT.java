@@ -4,11 +4,18 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
 import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.util.UUID;
+import java.util.List;
+import java.util.function.Consumer;
+import javax.crypto.SecretKey;
+import javax.crypto.spec.SecretKeySpec;
 
+import com.jayway.jsonpath.JsonPath;
 import com.playslot.identity.infrastructure.persistence.RefreshSessionEntity;
 import com.playslot.identity.infrastructure.persistence.RefreshSessionRepository;
 import com.playslot.identity.infrastructure.persistence.RefreshTokenEntity;
@@ -29,6 +36,11 @@ import org.springframework.core.NestedExceptionUtils;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
+import org.springframework.security.oauth2.jwt.JwsHeader;
+import org.springframework.security.oauth2.jwt.JwtClaimsSet;
+import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
+import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.annotation.Transactional;
@@ -44,6 +56,7 @@ class FlywayMigrationIT {
 
     @DynamicPropertySource
     static void configureCleanDatabase(DynamicPropertyRegistry properties) throws SQLException {
+        TestSigningKey.configure(properties);
         String url = requiredEnvironmentVariable("PLAYSLOT_CI_DATABASE_URL");
         String user = requiredEnvironmentVariable("PLAYSLOT_CI_DATABASE_USER");
         String password = requiredEnvironmentVariable("PLAYSLOT_CI_DATABASE_PASSWORD");
@@ -84,7 +97,190 @@ class FlywayMigrationIT {
     @Autowired private RefreshSessionRepository sessions;
     @Autowired private RefreshTokenRepository tokens;
     @Autowired private PasswordEncoder passwords;
+    @Autowired private SecretKey signingKey;
     @LocalServerPort private int port;
+
+    @Test
+    void logsInAndReturnsOwnProfileWithCurrentRoleGrants() throws Exception {
+        try (var client = HttpClient.newHttpClient()) {
+            var pair = registerAndLogin(client);
+            assertThat(pair.response().headers().firstValue("Cache-Control")).contains("no-store");
+            int expiresIn = JsonPath.read(pair.response().body(), "$.expiresIn");
+            String tokenType = JsonPath.read(pair.response().body(), "$.tokenType");
+            assertThat(expiresIn).isEqualTo(600);
+            assertThat(tokenType).isEqualTo("Bearer");
+            var profile = me(client, pair.access());
+            assertThat(profile.statusCode()).isEqualTo(200);
+            String userId = JsonPath.read(profile.body(), "$.accountId");
+            assertThat(userId).isEqualTo(pair.userId().toString());
+            List<String> roles = JsonPath.read(profile.body(), "$.platformRoles");
+            assertThat(roles).containsExactly("CUSTOMER");
+            jdbc.update("UPDATE identity.user_roles SET revoked_at = now(), updated_at = now() WHERE user_id = ?",
+                pair.userId());
+            var afterRevocation = me(client, pair.access());
+            assertThat(afterRevocation.statusCode()).isEqualTo(200);
+            List<String> currentRoles = JsonPath.read(afterRevocation.body(), "$.platformRoles");
+            assertThat(currentRoles).isEmpty();
+        }
+    }
+
+    @Test
+    void rejectsWrongPasswordsUnknownAccountsAndDisabledAccountsUniformly() throws Exception {
+        try (var client = HttpClient.newHttpClient()) {
+            var pair = registerAndLogin(client);
+            assertAuthFailure(login(client, pair.email(), "incorrect password"), "INVALID_CREDENTIALS");
+            assertAuthFailure(login(client, "unknown@example.test", LOGIN_PASSWORD), "INVALID_CREDENTIALS");
+            jdbc.update("UPDATE identity.users SET status = 'DISABLED', updated_at = now() WHERE id = ?", pair.userId());
+            assertAuthFailure(login(client, pair.email(), LOGIN_PASSWORD), "INVALID_CREDENTIALS");
+            assertAuthFailure(me(client, pair.access()), "INVALID_ACCESS_TOKEN");
+            assertAuthFailure(refresh(client, pair.refresh()), "INVALID_CREDENTIALS");
+            assertThat(sessions.findByUserId(pair.userId())).hasSize(1);
+        }
+    }
+
+    @Test
+    void rejectsMissingBearerAndBadSignatureAndClaims() throws Exception {
+        try (var client = HttpClient.newHttpClient()) {
+            var pair = registerAndLogin(client);
+            UUID sessionId = sessions.findByUserId(pair.userId()).getFirst().id();
+            Instant now = Instant.now();
+            assertAuthFailure(me(client, null), "INVALID_ACCESS_TOKEN");
+            assertAuthFailure(me(client, pair.refresh()), "INVALID_ACCESS_TOKEN");
+            byte[] otherKey = new byte[32];
+            new SecureRandom().nextBytes(otherKey);
+            assertAuthFailure(me(client, signed(new SecretKeySpec(otherKey, "HmacSHA256"),
+                pair.userId(), sessionId, now, claims -> {})), "INVALID_ACCESS_TOKEN");
+            for (Consumer<JwtClaimsSet.Builder> change : List.<Consumer<JwtClaimsSet.Builder>>of(
+                claims -> claims.issuer("https://other.example.test"),
+                claims -> claims.audience(List.of("another-service")),
+                claims -> claims.issuedAt(now.minusSeconds(601)).expiresAt(now.minusSeconds(1)),
+                claims -> claims.notBefore(now.plusSeconds(60)),
+                claims -> claims.subject("not-a-uuid"),
+                claims -> claims.claim("sid", UUID.randomUUID().toString()),
+                claims -> claims.claims(values -> values.remove("jti")),
+                claims -> claims.claims(values -> values.remove("exp")),
+                claims -> claims.claim("token_use", "refresh")
+            )) {
+                assertAuthFailure(me(client, signed(signingKey, pair.userId(), sessionId, now, change)),
+                    "INVALID_ACCESS_TOKEN");
+            }
+        }
+    }
+
+    @Test
+    void rotatesRefreshTokenAndCommitsRevocationOnReplay() throws Exception {
+        try (var client = HttpClient.newHttpClient()) {
+            var first = registerAndLogin(client);
+            var rotated = refresh(client, first.refresh());
+            assertThat(rotated.statusCode()).isEqualTo(200);
+            String nextRefresh = JsonPath.read(rotated.body(), "$.refreshToken");
+            String nextAccess = JsonPath.read(rotated.body(), "$.accessToken");
+            assertThat(nextRefresh).hasSize(43).isNotEqualTo(first.refresh());
+            assertThat(me(client, nextAccess).statusCode()).isEqualTo(200);
+            var digest = MessageDigest.getInstance("SHA-256");
+            var original = tokens.findByCredentialDigest(digest.digest(first.refresh()
+                .getBytes(java.nio.charset.StandardCharsets.UTF_8))).orElseThrow();
+            var successor = tokens.findByCredentialDigest(digest.digest(nextRefresh
+                .getBytes(java.nio.charset.StandardCharsets.UTF_8))).orElseThrow();
+            assertThat(original.consumedAt()).isNotNull();
+            assertThat(successor.predecessorId()).isEqualTo(original.id());
+            assertAuthFailure(refresh(client, first.refresh()), "INVALID_CREDENTIALS");
+            assertAuthFailure(refresh(client, nextRefresh), "INVALID_CREDENTIALS");
+            assertAuthFailure(me(client, nextAccess), "INVALID_ACCESS_TOKEN");
+            assertThat(jdbc.queryForObject("SELECT revocation_reason FROM identity.refresh_sessions WHERE id = ?",
+                String.class, successor.sessionId())).isEqualTo("REPLAY");
+        }
+    }
+
+    @Test
+    void concurrentRefreshGrantsOneSuccessorAndRevokesTheFamily() throws Exception {
+        try (var client = HttpClient.newHttpClient()) {
+            var first = registerAndLogin(client);
+            var request = refreshRequest(first.refresh());
+            var left = client.sendAsync(request, HttpResponse.BodyHandlers.ofString());
+            var right = client.sendAsync(request, HttpResponse.BodyHandlers.ofString());
+            var results = List.of(left.get(), right.get());
+            assertThat(results).extracting(HttpResponse::statusCode).containsExactlyInAnyOrder(200, 401);
+            var success = results.stream().filter(result -> result.statusCode() == 200).findFirst().orElseThrow();
+            assertAuthFailure(me(client, JsonPath.read(success.body(), "$.accessToken")), "INVALID_ACCESS_TOKEN");
+        }
+    }
+
+    @Test
+    void logoutIsIdempotentAndLeavesOtherDevicesActive() throws Exception {
+        try (var client = HttpClient.newHttpClient()) {
+            var first = registerAndLogin(client);
+            var other = login(client, first.email(), LOGIN_PASSWORD);
+            assertThat(other.statusCode()).isEqualTo(200);
+            var logout = jsonRequest("/api/v1/auth/logout", """
+                {"refreshToken":"%s"}
+                """.formatted(first.refresh()));
+            assertThat(client.send(logout, HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(204);
+            assertThat(client.send(logout, HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(204);
+            assertAuthFailure(me(client, first.access()), "INVALID_ACCESS_TOKEN");
+            assertThat(me(client, JsonPath.read(other.body(), "$.accessToken")).statusCode()).isEqualTo(200);
+        }
+    }
+
+    private static final String LOGIN_PASSWORD = "test-only login password";
+
+    private SignInFixture registerAndLogin(HttpClient client) throws Exception {
+        String email = UUID.randomUUID() + "@example.test";
+        var registered = client.send(registrationRequest("""
+            {"email":"%s","password":"%s"}
+            """.formatted(email, LOGIN_PASSWORD)), HttpResponse.BodyHandlers.ofString());
+        assertThat(registered.statusCode()).isEqualTo(201);
+        var login = login(client, " " + email.toUpperCase(java.util.Locale.ROOT) + " ", LOGIN_PASSWORD);
+        assertThat(login.statusCode()).isEqualTo(200);
+        return new SignInFixture(email, users.findByEmail(email).orElseThrow().id(), login);
+    }
+
+    private HttpResponse<String> login(HttpClient client, String email, String password) throws Exception {
+        return client.send(jsonRequest("/api/v1/auth/login", """
+            {"email":"%s","password":"%s"}
+            """.formatted(email, password)), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private HttpResponse<String> refresh(HttpClient client, String token) throws Exception {
+        return client.send(refreshRequest(token), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private HttpRequest refreshRequest(String token) {
+        return jsonRequest("/api/v1/auth/refresh", """
+            {"refreshToken":"%s"}
+            """.formatted(token));
+    }
+
+    private HttpResponse<String> me(HttpClient client, String token) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/v1/me"))
+            .timeout(java.time.Duration.ofSeconds(15));
+        if (token != null) {
+            request.header("Authorization", "Bearer " + token);
+        }
+        return client.send(request.GET().build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private static void assertAuthFailure(HttpResponse<String> response, String expectedCode) {
+        assertThat(response.statusCode()).isEqualTo(401);
+        String code = JsonPath.read(response.body(), "$.code");
+        assertThat(code).isEqualTo(expectedCode);
+    }
+
+    private static String signed(SecretKey key, UUID userId, UUID sessionId, Instant now,
+                                 Consumer<JwtClaimsSet.Builder> customization) {
+        var claims = JwtClaimsSet.builder().issuer("https://playslot.local").audience(List.of("playslot-api"))
+            .subject(userId.toString()).id(UUID.randomUUID().toString()).claim("sid", sessionId.toString())
+            .claim("token_use", "playslot-access").issuedAt(now).expiresAt(now.plusSeconds(60));
+        customization.accept(claims);
+        var encoder = NimbusJwtEncoder.withSecretKey(key).algorithm(MacAlgorithm.HS256).build();
+        return encoder.encode(JwtEncoderParameters.from(JwsHeader.with(MacAlgorithm.HS256).build(), claims.build()))
+            .getTokenValue();
+    }
+
+    private record SignInFixture(String email, UUID userId, HttpResponse<String> response) {
+        String access() { return JsonPath.read(response.body(), "$.accessToken"); }
+        String refresh() { return JsonPath.read(response.body(), "$.refreshToken"); }
+    }
 
     @Test
     void concurrentRegistrationCreatesOneCustomerAndReturnsSafeResponses() throws Exception {
@@ -138,7 +334,11 @@ class FlywayMigrationIT {
     }
 
     private HttpRequest registrationRequest(String json) {
-        return HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/v1/auth/register"))
+        return jsonRequest("/api/v1/auth/register", json);
+    }
+
+    private HttpRequest jsonRequest(String path, String json) {
+        return HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
             .timeout(java.time.Duration.ofSeconds(15))
             .header("Content-Type", "application/json")
             .POST(HttpRequest.BodyPublishers.ofString(json))

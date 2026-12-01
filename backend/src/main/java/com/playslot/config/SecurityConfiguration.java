@@ -1,7 +1,10 @@
 package com.playslot.config;
 
+import java.time.Clock;
 import java.util.Map;
+import java.util.UUID;
 
+import com.playslot.identity.application.port.out.AuthenticationSessions;
 import com.playslot.shared.api.ApiProblemException;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Bean;
@@ -11,9 +14,15 @@ import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.crypto.password.DelegatingPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.crypto.password.Pbkdf2PasswordEncoder;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.security.oauth2.server.resource.InvalidBearerTokenException;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
+import org.springframework.security.oauth2.server.resource.web.DefaultBearerTokenResolver;
+import org.springframework.security.web.AuthenticationEntryPoint;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
 import org.springframework.web.servlet.HandlerExceptionResolver;
@@ -31,28 +40,43 @@ class SecurityConfiguration {
 
     @Bean
     SecurityFilterChain webSecurity(
-        HttpSecurity http, @Qualifier("handlerExceptionResolver") HandlerExceptionResolver resolver
+        HttpSecurity http, @Qualifier("handlerExceptionResolver") HandlerExceptionResolver resolver,
+        JwtDecoder decoder, AuthenticationSessions sessions, Clock clock
     ) throws Exception {
-        var apiRequests = PathPatternRequestMatcher.withDefaults().matcher("/api/**");
-        return http.sessionManagement(sessions -> sessions.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+        var paths = PathPatternRequestMatcher.withDefaults();
+        var apiRequests = paths.matcher("/api/**");
+        var authRequests = paths.matcher(HttpMethod.POST, "/api/v1/auth/*");
+        var bearer = new DefaultBearerTokenResolver();
+        AuthenticationEntryPoint entryPoint = (request, response, exception) -> {
+            ApiProblemException problem = forbidden();
+            if (apiRequests.matches(request)) {
+                response.setHeader(HttpHeaders.WWW_AUTHENTICATE, "Bearer");
+                response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
+                problem = new ApiProblemException(HttpStatus.UNAUTHORIZED, "INVALID_ACCESS_TOKEN",
+                    "A valid bearer access token is required.");
+            }
+            resolver.resolveException(request, response, null, problem);
+        };
+        return http.sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .csrf(csrf -> csrf.ignoringRequestMatchers(apiRequests))
             .exceptionHandling(handling -> handling
-                .authenticationEntryPoint((request, response, exception) -> {
-                    ApiProblemException problem;
-                    if (apiRequests.matches(request)) {
-                        response.setHeader(HttpHeaders.WWW_AUTHENTICATE, "Bearer");
-                        problem = new ApiProblemException(HttpStatus.UNAUTHORIZED, "INVALID_ACCESS_TOKEN",
-                            "A valid bearer access token is required.");
-                    } else {
-                        problem = forbidden();
-                    }
-                    resolver.resolveException(request, response, null, problem);
-                })
+                .authenticationEntryPoint(entryPoint)
                 .accessDeniedHandler((request, response, exception) ->
                     resolver.resolveException(request, response, null, forbidden())))
+            .oauth2ResourceServer(oauth -> oauth.authenticationEntryPoint(entryPoint)
+                .bearerTokenResolver(request -> authRequests.matches(request) ? null : bearer.resolve(request))
+                .jwt(jwt -> jwt.decoder(decoder).jwtAuthenticationConverter(token -> {
+                    var roles = sessions.activeRoles(UUID.fromString(token.getSubject()),
+                        UUID.fromString(token.getClaimAsString("sid")), clock.instant())
+                        .orElseThrow(() -> new InvalidBearerTokenException("The session is invalid."));
+                    var authorities = roles.stream().map(role -> new SimpleGrantedAuthority("ROLE_" + role)).toList();
+                    return new JwtAuthenticationToken(token, authorities);
+                })))
             .authorizeHttpRequests(requests -> requests
                 .requestMatchers(HttpMethod.GET, "/actuator/health").permitAll()
-                .requestMatchers(HttpMethod.POST, "/api/v1/auth/register").permitAll()
+                .requestMatchers(HttpMethod.POST, "/api/v1/auth/register", "/api/v1/auth/login",
+                    "/api/v1/auth/refresh", "/api/v1/auth/logout").permitAll()
+                .requestMatchers(HttpMethod.GET, "/api/v1/me").authenticated()
                 .anyRequest().denyAll())
             .build();
     }

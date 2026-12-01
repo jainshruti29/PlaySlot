@@ -48,6 +48,7 @@ public class RefreshTokenEntity {
     public UUID id() { return id; }
     public UUID sessionId() { return sessionId; }
     public Instant consumedAt() { return consumedAt; }
+    public Instant expiresAt() { return expiresAt; }
     public UUID predecessorId() { return predecessorId; }
 
     public void recordConsumption(Instant now) {

@@ -24,6 +24,11 @@ spring:
     init:
       mode: never
 
+playslot:
+  auth:
+    issuer: "${PLAYSLOT_JWT_ISSUER:https://playslot.local}"
+    audience: "${PLAYSLOT_JWT_AUDIENCE:playslot-api}"
+
 logging:
   pattern:
     level: "%5p [traceId=%X{traceId:-}]"

@@ -37,7 +37,9 @@ node scripts/local.mjs verify
 
 The default loopback ports are `5432` for PostgreSQL, `6379` for Redis, and `1025` for SMTP. Open the Mailpit inbox at `http://127.0.0.1:8025`. If a port is occupied, change its corresponding setting in `.env` and rerun setup. See [local infrastructure](docs/setup/local-infrastructure.md) for the settings and manual Compose commands. Use `docker compose down` to stop the stack and retain local data. On the WSL setup, prefix this with `wsl -d Ubuntu-24.04 -u root --` from PowerShell.
 
-Build and verify the backend from `backend/` with `mvn clean verify`. The standard test suite runs without Docker. To start the backend against local PostgreSQL, provide `POSTGRES_PASSWORD` from your ignored `.env` as a process environment variable. Export `POSTGRES_DB`, `POSTGRES_USER`, and `POSTGRES_PORT` if you changed their defaults. Set `SERVER_PORT=8082` to match the frontend proxy, then run `mvn spring-boot:run`. Check `http://127.0.0.1:8082/actuator/health` for readiness.
+Build and verify the backend from `backend/` with `mvn clean verify`. The standard test suite runs without Docker. To start the backend against local PostgreSQL, provide `POSTGRES_PASSWORD` from your ignored `.env` as a process environment variable. Export `POSTGRES_DB`, `POSTGRES_USER`, and `POSTGRES_PORT` if you changed their defaults. Set `SERVER_PORT=8082` to match the frontend proxy and supply `PLAYSLOT_JWT_SECRET_BASE64` before running `mvn spring-boot:run`. Check `http://127.0.0.1:8082/actuator/health` for readiness.
+
+Generate a local signing key in the shell that will start the backend. In PowerShell use `$env:PLAYSLOT_JWT_SECRET_BASE64 = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))`. In Bash use `export PLAYSLOT_JWT_SECRET_BASE64="$(openssl rand -base64 32)"`. Each command generates a new key. Keep the deployed key stable in your secret manager and use a separate key for each environment.
 
 ### Frontend
 

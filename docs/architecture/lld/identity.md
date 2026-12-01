@@ -58,6 +58,8 @@ A successful request returns `201` with `{"status":"REGISTERED"}` and `Cache-Con
 
 The initial contract uses bearer access tokens and refresh tokens in request bodies over TLS. The native client stores refresh credentials using platform-protected storage. For the initial web portal, keep credentials in memory. Persistent browser sessions require a reviewed storage and CSRF design before implementation. Apply rate limits to sign-in and refresh. Protect privileged administration with MFA before production access is enabled. [Spring Security JWT validation](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html) · [RFC 9700 refresh-token rotation guidance](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.14.2)
 
+PS-026 implements login, refresh, logout, and the bearer-protected `GET /api/v1/me`. Access tokens expire after 10 minutes. Refresh sessions use seven days of inactivity and a 30-day absolute limit. Spring Security verifies HS256 signatures using the configured environment key, validates the issuer and audience, and resolves the account, refresh family, and current role grants from PostgreSQL on each authenticated request. Set `PLAYSLOT_JWT_ISSUER` and `PLAYSLOT_JWT_AUDIENCE` per deployment. Replacing the single configured signing key immediately invalidates outstanding access tokens. Overlapping key rotation and request rate limiting remain deployment work.
+
 ## Account and session states
 
 | State | Allowed behavior and transitions |

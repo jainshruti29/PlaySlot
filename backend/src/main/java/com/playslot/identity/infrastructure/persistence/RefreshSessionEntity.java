@@ -52,4 +52,17 @@ public class RefreshSessionEntity {
     public UUID userId() { return userId; }
     public Instant idleExpiresAt() { return idleExpiresAt; }
     public Instant absoluteExpiresAt() { return absoluteExpiresAt; }
+
+    public boolean isActiveAt(Instant now) {
+        return revokedAt == null && idleExpiresAt.isAfter(now) && absoluteExpiresAt.isAfter(now);
+    }
+
+    public void advanceIdleExpiry(Instant expiry) {
+        idleExpiresAt = expiry;
+    }
+
+    public void revoke(Instant now, RevocationReason reason) {
+        revokedAt = now;
+        revocationReason = reason;
+    }
 }

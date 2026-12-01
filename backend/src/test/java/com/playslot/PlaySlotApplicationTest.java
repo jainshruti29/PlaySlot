@@ -18,6 +18,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 })
 class PlaySlotApplicationTest {
 
+    @org.springframework.test.context.DynamicPropertySource
+    static void signingKey(org.springframework.test.context.DynamicPropertyRegistry registry) {
+        TestSigningKey.configure(registry);
+    }
+
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
+    private com.playslot.identity.application.port.out.AuthenticationSessions sessions;
+
     @org.springframework.test.context.bean.override.mockito.MockitoBean
     private com.playslot.identity.application.port.out.CustomerAccounts accounts;
 
