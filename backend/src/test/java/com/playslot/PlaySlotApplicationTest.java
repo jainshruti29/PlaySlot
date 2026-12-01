@@ -1,0 +1,43 @@
+package com.playslot;
+
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+
+import com.jayway.jsonpath.JsonPath;
+import org.junit.jupiter.api.Test;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalServerPort;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
+    "server.address=127.0.0.1",
+    "spring.autoconfigure.exclude=org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration"
+})
+class PlaySlotApplicationTest {
+
+    @LocalServerPort
+    private int port;
+
+    @Test
+    void startsWithPublicHealthAndDeniesOtherRequests() throws Exception {
+        URI server = URI.create("http://127.0.0.1:" + port);
+        try (HttpClient client = HttpClient.newHttpClient()) {
+            HttpResponse<String> health = client.send(
+                HttpRequest.newBuilder(server.resolve("/actuator/health")).build(),
+                HttpResponse.BodyHandlers.ofString());
+
+            assertThat(health.statusCode()).isEqualTo(200);
+            String status = JsonPath.read(health.body(), "$.status");
+            assertThat(status).isEqualTo("UP");
+
+            HttpResponse<Void> info = client.send(
+                HttpRequest.newBuilder(server.resolve("/actuator/info")).build(),
+                HttpResponse.BodyHandlers.discarding());
+
+            assertThat(info.statusCode()).isEqualTo(403);
+        }
+    }
+}

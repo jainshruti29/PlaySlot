@@ -22,7 +22,10 @@ coverage/
 # IDE and OS files
 .idea/
 *.iml
-.vscode/
+**/.vscode/*
+!/.vscode/settings.json
+!/.vscode/extensions.json
+!/.vscode/java-formatter.xml
 .classpath
 .project
 .settings/

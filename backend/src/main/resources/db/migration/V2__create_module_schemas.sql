@@ -1,0 +1,7 @@
+CREATE SCHEMA identity;
+CREATE SCHEMA venue;
+CREATE SCHEMA catalog;
+CREATE SCHEMA availability;
+CREATE SCHEMA pricing;
+CREATE SCHEMA booking;
+CREATE SCHEMA payment;

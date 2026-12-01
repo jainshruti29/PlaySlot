@@ -1,0 +1,38 @@
+spring:
+  application:
+    name: playslot-backend
+  datasource:
+    url: "jdbc:postgresql://${POSTGRES_HOST:127.0.0.1}:${POSTGRES_PORT:5432}/${POSTGRES_DB:playslot}"
+    username: "${POSTGRES_USER:playslot}"
+    password: "${POSTGRES_PASSWORD}"
+    hikari:
+      connection-init-sql: "SET TIME ZONE 'UTC'"
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate.jdbc.time_zone: UTC
+  jackson:
+    time-zone: UTC
+  flyway:
+    default-schema: flyway
+    validate-on-migrate: true
+    validate-migration-naming: true
+    clean-disabled: true
+  sql:
+    init:
+      mode: never
+
+logging:
+  pattern:
+    level: "%5p [traceId=%X{traceId:-}]"
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: never

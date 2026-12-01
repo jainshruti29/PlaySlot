@@ -10,7 +10,7 @@ PlaySlot is a sports venue discovery and court booking platform. Customers can f
 
 ## Technology overview
 
-The [project baseline](docs/PROJECT-CONTEXT.md) describes a Java and Spring Boot modular monolith built with Maven. Planned integrations include PostgreSQL with PostGIS, Flyway, Redis, and Razorpay. React and TypeScript support partner and admin web portals. See the baseline for client scope and [architecture decisions](docs/architecture/adr/) for decisions as they are recorded.
+The [project baseline](docs/PROJECT-CONTEXT.md) describes a Java and Spring Boot modular monolith built with Maven. Planned integrations include PostgreSQL with PostGIS, Flyway, Redis, and Razorpay. React and TypeScript support partner and admin web portals. See the [architecture guide](docs/architecture/README.md) for system diagrams, domain boundaries, deployment, and decisions.
 
 ## Repository structure
 
@@ -18,17 +18,51 @@ The [project baseline](docs/PROJECT-CONTEXT.md) describes a Java and Spring Boot
 |---|---|
 | `AGENTS.md` | Project-wide engineering instructions |
 | `.agents/skills/` | PlaySlot Codex skills |
-| `.github/` | GitHub contribution templates |
+| `.github/` | GitHub Actions CI and contribution templates |
+| `backend/` | Java 21 Spring Boot application |
+| `frontend/` | React and TypeScript partner portal |
 | `docs/` | Project baseline, engineering workflow, architecture, and setup |
+| `compose.yaml`, `scripts/local.mjs` | Local infrastructure and setup checks |
 
-## Development setup
+## Quick start
 
-See the [environment check](docs/setup/environment-check.md) for prerequisite findings. Build and run commands will be added when application modules and their manifests are available. Docker and WSL setup is deferred.
+Install a Java 21 JDK, Maven, Node.js 24 LTS with npm, Git, and a running Docker Engine with Docker Compose. Make the development tools available on your terminal's PATH and set `JAVA_HOME` to your Java 21 JDK. Use the same commands from the repository root on Windows PowerShell, macOS, or Linux:
+
+```sh
+node scripts/local.mjs setup
+node scripts/local.mjs verify
+```
+
+`setup` checks the prerequisites and ports, creates an ignored `.env` with random local passwords if needed, and starts PostgreSQL with PostGIS, Redis, and Mailpit. It preserves existing `.env` values and named data volumes. `verify` checks service health and host connectivity without starting or changing the stack. On Windows the script uses a working native Docker CLI when available, or falls back to Docker under `Ubuntu-24.04` on WSL 2.
+
+The default loopback ports are `5432` for PostgreSQL, `6379` for Redis, and `1025` for SMTP. Open the Mailpit inbox at `http://127.0.0.1:8025`. If a port is occupied, change its corresponding setting in `.env` and rerun setup. See [local infrastructure](docs/setup/local-infrastructure.md) for the settings and manual Compose commands. Use `docker compose down` to stop the stack and retain local data. On the WSL setup, prefix this with `wsl -d Ubuntu-24.04 -u root --` from PowerShell.
+
+Build and verify the backend from `backend/` with `mvn clean verify`. The standard test suite runs without Docker. To start the backend against local PostgreSQL, provide `POSTGRES_PASSWORD` from your ignored `.env` as a process environment variable. Export `POSTGRES_DB`, `POSTGRES_USER`, and `POSTGRES_PORT` if you changed their defaults. Set `SERVER_PORT=8082` to match the frontend proxy, then run `mvn spring-boot:run`. Check `http://127.0.0.1:8082/actuator/health` for readiness.
+
+### Frontend
+
+From the repository root, run:
+
+```sh
+cd frontend
+npm ci
+npm run dev
+```
+
+Open `http://127.0.0.1:5173`. The partner portal shell runs on its own. For live API access, start the backend using the instructions above. The connection indicator uses `/actuator/health` and offers a retry when the backend is unavailable.
+
+The development defaults proxy `/api/v1` and `/actuator/health` to `http://127.0.0.1:8082`. Copy `frontend/.env.example` to `frontend/.env.local` for overrides. Set `BACKEND_PROXY_TARGET` to match the running backend. For deployment, set `VITE_API_BASE_URL` and optional `VITE_HEALTH_URL` at build time. Relative URLs use the portal origin. Absolute URLs need the API server to allow the portal origin. Keep secrets out of `VITE_` variables because Vite exposes them to the browser.
+
+Run `npm test`, `npm run lint`, `npm run format:check`, and `npm run build` from `frontend/`. `npm run preview` serves `dist/`. Configure static hosting to fall back to `index.html` for portal routes while routing API and health requests separately.
 
 ## Git workflow
 
 Use short-lived branches from `main`, link work to a PlaySlot task, and open a pull request for review and squash merging. See [CONTRIBUTING.md](CONTRIBUTING.md) for conventions and verification expectations.
 
+Commit each completed task after verification. Include its task ID when available.
+
+The [CI workflow](.github/workflows/ci.yml) runs on pull requests and pushes to `main`. It builds and tests both modules, checks frontend lint and formatting, verifies Flyway against an empty PostgreSQL database, and scans Maven and npm dependencies for known vulnerabilities. It has no deployment jobs.
+
 ## Project status
 
-The repository is in engineering setup. Application modules and build configuration are pending.
+The project has local infrastructure, a modular Spring Boot backend with Flyway and shared API conventions, and a React partner portal with a typed API client. The portal verifies connectivity through the backend health endpoint. The [low-level design](docs/architecture/lld/README.md) and [database ERD](docs/architecture/database-erd.md) describe the feature work ahead. CI covers both builds, migrations, and dependency checks.
