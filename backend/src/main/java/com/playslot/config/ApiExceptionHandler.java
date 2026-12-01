@@ -59,6 +59,12 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
             case INVALID_SPORT -> new ApiProblemException(HttpStatus.BAD_REQUEST, "INVALID_SPORT", "Use enabled sport IDs.");
             case COURTS_CHANGED -> new ApiProblemException(HttpStatus.CONFLICT, "VENUE_COURTS_CHANGED",
                 "Court configuration changed. Retry the request.");
+            case INVALID_MEDIA -> new ApiProblemException(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "INVALID_MEDIA",
+                "Supply a valid PNG or JPEG within the image dimension limit.");
+            case MEDIA_SIZE -> new ApiProblemException(HttpStatus.PAYLOAD_TOO_LARGE, "MEDIA_SIZE", "The photo exceeds the size limit.");
+            case MEDIA_LIMIT -> new ApiProblemException(HttpStatus.CONFLICT, "MEDIA_LIMIT", "The venue already has 12 photos.");
+            case MEDIA_UNAVAILABLE -> new ApiProblemException(HttpStatus.SERVICE_UNAVAILABLE, "DEPENDENCY_UNAVAILABLE",
+                "Photo storage is temporarily unavailable.");
         };
         return handleApiProblem(problem, request);
     }

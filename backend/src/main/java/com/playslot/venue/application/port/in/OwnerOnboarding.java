@@ -9,9 +9,10 @@ public interface OwnerOnboarding {
     record Draft(String name, Address address, double latitude, double longitude, String venueTimeZone,
                  List<String> amenities) {}
     record Venue(UUID venueId, String name, Address address, double latitude, double longitude, String venueTimeZone,
-                 List<String> amenities, List<String> media, String publicationState, String approvalState, long version) {}
+                 List<String> amenities, List<PhotoLink> media, String publicationState, String approvalState, long version) {}
     record PublicVenue(UUID venueId, String name, Address address, double latitude, double longitude, String venueTimeZone,
-                       List<String> amenities, List<String> media) {}
+                       List<String> amenities, List<PhotoLink> media) {}
+    record PhotoLink(UUID mediaId, String url, String altText) {}
     record Edit(String name, Address address, Double latitude, Double longitude, List<String> amenities) {}
     record Court(UUID courtId, UUID venueId, String name, List<UUID> sportIds, String status, long version,
                  String resourceType, String surface, Integer capacity, Boolean indoor) {
@@ -23,7 +24,8 @@ public interface OwnerOnboarding {
     enum Decision { APPROVE, REQUEST_CHANGES }
     enum ApplicationDecision { APPROVE, REJECT }
     enum Failure { FORBIDDEN, MISSING, STATE_CONFLICT, VERSION_CONFLICT, PARTNER_APPROVAL_REQUIRED,
-        IDEMPOTENCY_MISMATCH, INVALID_AMENITY, INVALID_SPORT, COURTS_CHANGED }
+        IDEMPOTENCY_MISMATCH, INVALID_AMENITY, INVALID_SPORT, COURTS_CHANGED,
+        INVALID_MEDIA, MEDIA_SIZE, MEDIA_LIMIT, MEDIA_UNAVAILABLE }
 
     final class Rejected extends RuntimeException {
         private final Failure failure;

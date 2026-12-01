@@ -97,6 +97,7 @@ class SecurityConfiguration {
                 .requestMatchers(HttpMethod.PATCH, "/api/v1/me").authenticated()
                 .requestMatchers(HttpMethod.POST, "/api/v1/me/password").authenticated()
                 .requestMatchers(HttpMethod.GET, "/api/v1/venues/{venueId}").permitAll()
+                .requestMatchers(HttpMethod.GET, "/api/v1/venues/{venueId}/media/{mediaId}").permitAll()
                 .requestMatchers(HttpMethod.POST, "/api/v1/partner/onboarding").hasRole("CUSTOMER")
                 .requestMatchers(HttpMethod.GET, "/api/v1/partner/onboarding").authenticated()
                 .requestMatchers("/api/v1/partner/venues/**").hasRole("PARTNER")

@@ -894,7 +894,67 @@ class FlywayMigrationIT {
             assertThat(jdbc.queryForObject("SELECT actor_id FROM venue.onboarding_audit "
                 + "WHERE venue_id = ? AND action = 'VENUE_APPROVED'", UUID.class, venueId)).isEqualTo(reviewer.userId());
             verifyVenuePublication(client, owner, unrelated, venueId);
+            verifyVenuePhotos(client, owner, reviewer, unrelated, venueId);
         }
+    }
+
+    private void verifyVenuePhotos(HttpClient client, SignInFixture owner, SignInFixture reviewer,
+                                   SignInFixture outsider, UUID venueId) throws Exception {
+        var image = new java.awt.image.BufferedImage(4, 3, java.awt.image.BufferedImage.TYPE_INT_RGB);
+        var buffer = new java.io.ByteArrayOutputStream();
+        javax.imageio.ImageIO.write(image, "png", buffer);
+        byte[] png = buffer.toByteArray();
+        String partner = "/api/v1/partner/venues/" + venueId;
+        String publicPath = "/api/v1/venues/" + venueId;
+        String upload = partner + "/media";
+        assertThat(photoUpload(client, upload, outsider.access(), "image/png", png).statusCode()).isEqualTo(404);
+        assertThat(photoUpload(client, upload, owner.access(), "image/jpeg", png).statusCode()).isEqualTo(415);
+        assertThat(photoUpload(client, upload, owner.access(), "image/png", new byte[8 * 1024 * 1024 + 1]).statusCode())
+            .isEqualTo(413);
+        var photo = photoUpload(client, upload, owner.access(), "image/png", png);
+        assertThat(photo.statusCode()).isEqualTo(201);
+        assertThat(photoUpload(client, upload, owner.access(), "image/png", png).body()).isEqualTo(photo.body());
+        String mediaId = JsonPath.read(photo.body(), "$.mediaId");
+        assertThat(photo.headers().firstValue("Location")).contains(upload + "/" + mediaId);
+        var privateRead = call(client, "GET", upload + "/" + mediaId, owner.access());
+        assertThat(privateRead.statusCode()).isEqualTo(200);
+        assertThat(privateRead.headers().firstValue("Content-Type")).contains("image/png");
+        assertThat(call(client, "GET", upload + "/" + mediaId, outsider.access()).statusCode()).isEqualTo(404);
+        assertThat(call(client, "GET", "/api/v1/admin/venues/" + venueId + "/media/" + mediaId,
+            reviewer.access()).statusCode()).isEqualTo(200);
+        assertThat(call(client, "GET", publicPath + "/media/" + mediaId, null).statusCode()).isEqualTo(404);
+        assertThat(call(client, "GET", partner, owner.access()).body()).contains(mediaId, "Court entrance");
+        assertThat(venueCommand(client, partner + "/lifecycle", owner.access(), "photo-submit",
+            "{\"action\":\"SUBMIT\",\"expectedVersion\":6}").statusCode()).isEqualTo(200);
+        assertThat(venueCommand(client, "/api/v1/admin/venues/" + venueId + "/decisions", reviewer.access(), "photo-review",
+            "{\"action\":\"APPROVE\",\"expectedVersion\":7,\"reasonCode\":\"PROFILE_CHECKED\"}").statusCode()).isEqualTo(200);
+        assertThat(venueCommand(client, partner + "/lifecycle", owner.access(), "photo-publish",
+            "{\"action\":\"PUBLISH\",\"expectedVersion\":8}").statusCode()).isEqualTo(200);
+        var picture = client.send(HttpRequest.newBuilder(uri(publicPath + "/media/" + mediaId)).GET().build(),
+            HttpResponse.BodyHandlers.ofByteArray());
+        assertThat(picture.statusCode()).isEqualTo(200);
+        var decoded = javax.imageio.ImageIO.read(new java.io.ByteArrayInputStream(picture.body()));
+        assertThat(decoded.getWidth()).isEqualTo(4);
+        assertThat(decoded.getHeight()).isEqualTo(3);
+        assertThat(venueCommand(client, partner + "/lifecycle", owner.access(), "photo-withdraw",
+            "{\"action\":\"WITHDRAW\",\"expectedVersion\":9}").statusCode()).isEqualTo(200);
+        assertThat(call(client, "GET", publicPath + "/media/" + mediaId, null).statusCode()).isEqualTo(404);
+    }
+
+    private HttpResponse<String> photoUpload(HttpClient client, String path, String token, String type, byte[] bytes)
+        throws Exception {
+        String boundary = "playslot-test-form";
+        var multipart = new java.io.ByteArrayOutputStream();
+        multipart.write(("--" + boundary + "\r\nContent-Disposition: form-data; name=\"altText\"\r\n\r\nCourt entrance\r\n"
+            + "--" + boundary + "\r\nContent-Disposition: form-data; name=\"photo\"; filename=\"fixture.png\"\r\n"
+            + "Content-Type: " + type + "\r\n\r\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        multipart.write(bytes);
+        multipart.write(("\r\n--" + boundary + "--\r\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        var request = HttpRequest.newBuilder(uri(path)).header("Authorization", "Bearer " + token)
+            .header("Idempotency-Key", "fixture-photo")
+            .header("Content-Type", "multipart/form-data; boundary=" + boundary)
+            .POST(HttpRequest.BodyPublishers.ofByteArray(multipart.toByteArray())).build();
+        return client.send(request, HttpResponse.BodyHandlers.ofString());
     }
 
     private void verifyVenuePublication(HttpClient client, SignInFixture owner, SignInFixture outsider, UUID venueId)
@@ -996,7 +1056,7 @@ class FlywayMigrationIT {
         assertThat(jdbc.queryForList("""
             SELECT version FROM flyway.flyway_schema_history
             WHERE success AND version IS NOT NULL ORDER BY installed_rank
-            """, String.class)).startsWith("1", "2", "3", "4", "5", "6", "7", "8", "9", "10");
+            """, String.class)).startsWith("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11");
         assertThat(jdbc.queryForList("""
             SELECT extname FROM pg_extension WHERE extname IN ('postgis', 'btree_gist')
             """, String.class)).containsExactlyInAnyOrder("postgis", "btree_gist");

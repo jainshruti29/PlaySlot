@@ -653,6 +653,127 @@ paths:
           $ref: "#/components/responses/NotFound"
         "503":
           $ref: "#/components/responses/Unavailable"
+  "/partner/venues/{venueId}/media/{mediaId}":
+    get:
+      tags: ["Venues"]
+      operationId: "getVenuePhotoPreview"
+      parameters:
+        - $ref: "#/components/parameters/VenueId"
+        - name: "mediaId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+            format: "uuid"
+      responses:
+        "200":
+          description: "Stored image."
+          content:
+            "image/png": {}
+            "image/jpeg": {}
+        "401":
+          $ref: "#/components/responses/InvalidAccessToken"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  "/admin/venues/{venueId}/media/{mediaId}":
+    get:
+      tags: ["Venues"]
+      operationId: "getReviewVenuePhoto"
+      parameters:
+        - $ref: "#/components/parameters/VenueId"
+        - name: "mediaId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+            format: "uuid"
+      responses:
+        "200":
+          description: "Stored image."
+          content:
+            "image/png": {}
+            "image/jpeg": {}
+        "401":
+          $ref: "#/components/responses/InvalidAccessToken"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  "/venues/{venueId}/media/{mediaId}":
+    get:
+      tags: ["Venues"]
+      operationId: "getPublicVenuePhoto"
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/VenueId"
+        - name: "mediaId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+            format: "uuid"
+      responses:
+        "200":
+          description: "Stored image."
+          content:
+            "image/png": {}
+            "image/jpeg": {}
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  "/partner/venues/{venueId}/media":
+    post:
+      tags: ["Venues"]
+      operationId: "uploadVenuePhoto"
+      description: "An active owner or manager attaches a PNG or JPEG to a private editable venue. Maximum 8 MiB and 12 photos per venue."
+      parameters:
+        - $ref: "#/components/parameters/VenueId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          "multipart/form-data":
+            schema:
+              type: "object"
+              required: ["photo", "altText"]
+              properties:
+                photo:
+                  type: "string"
+                  format: "binary"
+                altText:
+                  type: "string"
+                  minLength: 1
+                  maxLength: 160
+      responses:
+        "201":
+          description: "Attached photo. Location points to its authenticated preview."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/VenueMedia/items"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/InvalidAccessToken"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: "Venue state, photo count, or idempotency conflict."
+        "413":
+          description: "Photo too large."
+        "415":
+          description: "Unsupported or invalid image."
+        "503":
+          $ref: "#/components/responses/Unavailable"
   "/partner/venues/{venueId}/courts":
     get:
       tags: ["Venues"]
@@ -1847,7 +1968,7 @@ components:
             format: "uuid"
           url:
             type: "string"
-            format: "uri"
+            format: "uri-reference"
           altText:
             type: "string"
             minLength: 1

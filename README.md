@@ -43,6 +43,8 @@ Generate a local signing key in the shell that will start the backend. In PowerS
 
 Email verification and password reset send codes to the local Mailpit service on port 1025 by default. Open [Mailpit](http://127.0.0.1:8025/) to read messages and submit their codes through the [identity API](docs/architecture/lld/identity.md#email-verification-and-recovery). Set `PLAYSLOT_SMTP_PORT` if you changed the published SMTP port. The `ci-migrations` profile also needs a disposable Mailpit instance with `PLAYSLOT_CI_MAILPIT_URL` pointing to its HTTP endpoint.
 
+Venue photos use ignored `.venue-photos/` storage relative to the backend working directory by default. Set `PLAYSLOT_MEDIA_LOCAL_DIRECTORY` to choose another directory. In production set `PLAYSLOT_MEDIA_STORAGE=s3` and `PLAYSLOT_MEDIA_BUCKET`. Configure the AWS region and workload role through the SDK provider chain and keep the bucket private. See the [photo endpoints and limits](docs/architecture/lld/venue.md#venue-photos).
+
 ### Frontend
 
 From the repository root, run:

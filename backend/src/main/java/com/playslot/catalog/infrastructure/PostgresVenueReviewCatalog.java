@@ -26,6 +26,8 @@ class PostgresVenueReviewCatalog implements VenueReviewCatalog {
         row.getObject(9, Boolean.class));
 
     private final JdbcTemplate jdbc;
+    private static final RowMapper<Photo> PHOTO = (row, index) ->
+        new Photo(row.getObject(1, UUID.class), row.getString(2), row.getString(3));
 
     PostgresVenueReviewCatalog(JdbcTemplate jdbc) {
         this.jdbc = jdbc;
@@ -71,7 +73,7 @@ class PostgresVenueReviewCatalog implements VenueReviewCatalog {
             new Address(row.getString(3), row.getString(4), row.getString(5), row.getString(6), row.getString(7),
                 row.getString(8)),
             row.getDouble(9), row.getDouble(10), row.getString(11), List.of((String[]) row.getArray(15).getArray()),
-            List.of(), row.getString(12), row.getString(13), row.getLong(14)), id).stream().findFirst();
+            photos(id), row.getString(12), row.getString(13), row.getLong(14)), id).stream().findFirst();
     }
 
     @Override
@@ -184,5 +186,43 @@ class PostgresVenueReviewCatalog implements VenueReviewCatalog {
                 WHERE court.venue_id = ? AND court.status = 'ACTIVE' AND offering.enabled AND sport.enabled
             )
             """, Boolean.class, venueId));
+    }
+
+    private List<Photo> photos(UUID venueId) {
+        return jdbc.query("""
+            SELECT id, alt_text, content_type FROM catalog.venue_media WHERE venue_id = ?
+                AND status = 'READY' AND position IS NOT NULL AND content_type IS NOT NULL ORDER BY position
+            """, PHOTO, venueId);
+    }
+
+    @Override
+    public Optional<Photo> photo(UUID venueId, UUID mediaId) {
+        return jdbc.query("""
+            SELECT id, alt_text, content_type FROM catalog.venue_media WHERE venue_id = ? AND id = ?
+                AND status = 'READY' AND position IS NOT NULL AND content_type IS NOT NULL
+            """, PHOTO, venueId, mediaId).stream().findFirst();
+    }
+
+    @Override
+    public Optional<Photo> attachPhoto(UUID venueId, UUID mediaId, String altText, String contentType) {
+        var attached = jdbc.query("""
+            INSERT INTO catalog.venue_media (id, venue_id, storage_key, status, alt_text, position, content_type,
+                created_at, updated_at)
+            SELECT ?, ?, ?, 'READY', ?, position, ?, now(), now()
+            FROM generate_series(0, 11) AS positions(position)
+            WHERE NOT EXISTS (
+                SELECT 1 FROM catalog.venue_media media WHERE media.venue_id = ? AND media.position = positions.position
+            )
+            ORDER BY position LIMIT 1
+            RETURNING id, alt_text, content_type
+            """, PHOTO, mediaId, venueId, mediaId.toString(), altText, contentType, venueId).stream().findFirst();
+        if (attached.isPresent()) {
+            jdbc.update("""
+                UPDATE catalog.venues SET version = version + 1, submitted_version = NULL,
+                    approval_state = CASE WHEN approval_state = 'APPROVED' THEN 'NOT_SUBMITTED' ELSE approval_state END,
+                    updated_at = greatest(updated_at, now()) WHERE id = ?
+                """, venueId);
+        }
+        return attached;
     }
 }

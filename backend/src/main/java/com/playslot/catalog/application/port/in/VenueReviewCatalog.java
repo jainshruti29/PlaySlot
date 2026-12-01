@@ -9,7 +9,8 @@ public interface VenueReviewCatalog {
     record Draft(String name, Address address, double latitude, double longitude, String venueTimeZone,
                  List<String> amenities) {}
     record Venue(UUID venueId, String name, Address address, double latitude, double longitude, String venueTimeZone,
-                 List<String> amenities, List<String> media, String publicationState, String approvalState, long version) {}
+                 List<String> amenities, List<Photo> media, String publicationState, String approvalState, long version) {}
+    record Photo(UUID mediaId, String altText, String contentType) {}
     record Edit(String name, Address address, Double latitude, Double longitude, List<String> amenities) {}
 
     Venue create(UUID id, Draft draft);
@@ -27,4 +28,6 @@ public interface VenueReviewCatalog {
     Court editCourt(UUID venueId, UUID courtId, CourtDetails details);
     List<UUID> courtIds(UUID venueId);
     boolean hasEligibleCourt(UUID venueId);
+    Optional<Photo> photo(UUID venueId, UUID mediaId);
+    Optional<Photo> attachPhoto(UUID venueId, UUID mediaId, String altText, String contentType);
 }

@@ -36,6 +36,7 @@ Thumbs.db
 *.log
 *.log.*
 logs/
+.venue-photos/
 
 # Local credentials and secret-bearing overrides
 .env

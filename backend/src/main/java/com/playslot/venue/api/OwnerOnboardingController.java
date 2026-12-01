@@ -195,7 +195,7 @@ class OwnerOnboardingController {
 
     private static UUID id(Authentication principal) { return UUID.fromString(principal.getName()); }
 
-    private static String key(String value) {
+    static String key(String value) {
         if (!value.matches("[!-~]{1,128}")) {
             throw invalid("Supply a valid idempotency key.");
         }

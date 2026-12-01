@@ -63,9 +63,15 @@ Approval decisions, membership checks and version changes must share the transac
 
 Private requests without valid credentials return `401`. Members with insufficient privileges receive `403` for in-scope venues. Missing venues and out-of-scope memberships return the same `404`. Managers may edit catalog details and operators may read permitted operational details. Neither role can submit, publish, withdraw, or grant ownership. An administrator has no general partner bypass.
 
-All writes use the existing idempotency convention for the actor, route and canonical body. Commands modifying an existing venue supply `expectedVersion`. Return `409 VERSION_CONFLICT` for stale versions and `409 VENUE_TRANSITION_INVALID` for blocked transitions. A repeated idempotency key with the same body returns its original result after rechecking authorization. Return `400` for invalid fields. Approval actor identity and venue membership IDs are server-derived. Media upload transport and ownership transfer are deferred. The metadata contract accepts only media IDs previously issued and verified by the Catalog upload workflow.
+Venue commands use the existing idempotency convention for the actor, route and canonical body. Versioned commands supply `expectedVersion`. Return `409 VERSION_CONFLICT` for stale versions and `409 VENUE_TRANSITION_INVALID` for blocked transitions. A repeated idempotency key with the same body returns its original result after rechecking authorization. Return `400` for invalid fields. Approval actor identity and venue membership IDs are server-derived. Ownership transfer remains a separate workflow.
 
-Return scoped, short-lived media preview URLs on private reads when the venue is hidden. Public delivery serves only published, attached media. On withdrawal, remove media from public delivery and invalidate cached URLs. Review and publication require at least one eligible court. Withdraw the venue before removing its last eligible court.
+Private photo URLs require authorization on every request. Public delivery serves only published, attached media and rechecks visibility after withdrawal. Publication requires at least one eligible court. Withdraw the venue before removing its last eligible court.
+
+## Venue photos
+
+Owners and managers upload JPEG or PNG through `POST /api/v1/partner/venues/{venueId}/media` with multipart fields `photo` and `altText` plus an `Idempotency-Key` header. The API permits up to 12 photos per venue and 8 MiB per image. It checks the declared type against the decoder, limits dimensions to 4,096 per side and 12 megapixels, and re-encodes the image before storage to discard upload metadata. The upload is an edit to a private venue and invalidates prior approval. The first ordered attachment is the cover.
+
+Venue responses include photo IDs, alt text, and API URLs. Members and designated reviewers have scoped preview routes. Public routes require an approved, published venue. The application mediates both local and S3 retrieval and sends `Cache-Control: no-store`. Storage uses generated IDs and a private S3 bucket in production. A failed database transaction triggers best-effort object cleanup. A process crash or an unknown commit outcome may require an orphan reconciliation job.
 
 ## Implementation verification
 

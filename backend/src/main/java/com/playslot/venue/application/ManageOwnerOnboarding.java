@@ -107,7 +107,7 @@ class ManageOwnerOnboarding implements OwnerOnboarding {
     @PreAuthorize("@resourceAccess.isAdministrator(authentication) && @resourceAccess.isSelf(authentication, #actor)")
     public Venue reviewVenue(UUID actor, UUID venueId) {
         requireReviewer(actor);
-        return view(venue(venueId, false));
+        return view(venue(venueId, false), "/api/v1/admin/venues/");
     }
 
     @Override
@@ -329,10 +329,17 @@ class ManageOwnerOnboarding implements OwnerOnboarding {
     }
 
     private static Venue view(VenueReviewCatalog.Venue row) {
+        return view(row, "/api/v1/partner/venues/");
+    }
+
+    private static Venue view(VenueReviewCatalog.Venue row, String privateRoute) {
         var address = row.address();
         return new Venue(row.venueId(), row.name(), new Address(address.line1(), address.line2(), address.locality(),
             address.region(), address.postalCode(), address.countryCode()), row.latitude(), row.longitude(),
-            row.venueTimeZone(), row.amenities(), row.media(), row.publicationState(), row.approvalState(), row.version());
+            row.venueTimeZone(), row.amenities(), row.media().stream().map(photo -> new PhotoLink(photo.mediaId(),
+                ("PUBLISHED".equals(row.publicationState()) ? "/api/v1/venues/" : privateRoute)
+                    + row.venueId() + "/media/" + photo.mediaId(), photo.altText())).toList(),
+            row.publicationState(), row.approvalState(), row.version());
     }
 
     private record ReviewCommand(long version, Decision decision, String reason) {}

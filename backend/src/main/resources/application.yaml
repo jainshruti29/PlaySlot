@@ -1,4 +1,8 @@
 spring:
+  servlet:
+    multipart:
+      max-file-size: 8MB
+      max-request-size: 9MB
   application:
     name: playslot-backend
   datasource:
@@ -32,6 +36,10 @@ spring:
       mode: never
 
 playslot:
+  media:
+    storage: "${PLAYSLOT_MEDIA_STORAGE:local}"
+    local-directory: "${PLAYSLOT_MEDIA_LOCAL_DIRECTORY:.venue-photos}"
+    bucket: "${PLAYSLOT_MEDIA_BUCKET:}"
   mail:
     from: "${PLAYSLOT_MAIL_FROM:no-reply@playslot.local}"
   auth:
