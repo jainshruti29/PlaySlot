@@ -23,6 +23,8 @@ Use Java `Instant` for machine timestamps and the injectable UTC `Clock` for cur
 
 ## Identity
 
+See the [PS-023 identity design](identity.md) for the proposed entity model, RBAC matrix, and token lifecycle. It proposes checking account, session, and grants on private requests for revocation enforcement.
+
 ### Components
 
 ```mermaid

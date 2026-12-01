@@ -1,0 +1,71 @@
+# PS-023 — Identity domain and access control
+
+**Status** Proposed for approval. This document specifies behavior for implementation. It does not change the existing API or database.
+
+## Entities and ownership
+
+Identity owns users, credentials, platform roles, permissions, and sessions. Venue Partnerships owns approval and membership. Resource modules enforce ownership and permissions through application ports. See the [database ERD](../database-erd.md) and [draft HTTP contract](openapi.yaml).
+
+| Entity | Fields and relationships | Invariant |
+|---|---|---|
+| User | UUID, normalized email, password hash, status, creation and update times | Unique canonical email. Use an adaptive one-way password encoder with a versioned encoding. Never log credentials. |
+| Role | Stable role code and display label. `user_roles` links users and roles and records grant and revocation metadata. | Platform roles are `CUSTOMER`, `PARTNER`, and `ADMIN`. Roles are additive. A partner or admin can act as a customer only with the customer role. |
+| Permission | Stable capability code and description. `role_permissions` links role and permission by composite key. | Capability definitions and role mappings are seeded and reviewed. Individual user overrides and wildcard grants are outside this slice. |
+| Refresh session | Family UUID and user FK, issued time, idle and absolute expiries, nullable revocation time and reason | One family per sign-in. Revocation is terminal. A fresh login creates a new family. |
+| Refresh token | UUID and family FK, unique credential digest, issued and expiry times, nullable consumption time, nullable predecessor FK | One usable token per family. Each predecessor has at most one successor in that family. Store only a digest of the high-entropy opaque token. Keep consumed digests through family expiry for replay detection. |
+| Venue membership | Venue and user composite key, venue role, grant and revocation metadata | Requires an active membership for the resource's venue. The platform `PARTNER` role alone grants no venue access. One effective membership role per user per venue. |
+
+Proposed storage uses `identity.permissions`, `identity.role_permissions`, `identity.refresh_sessions`, and `identity.refresh_tokens` alongside the ERD's existing user and role tables. Index sessions by user and expiry and tokens by digest and family. Use UTC instants. Retain grants and revocations in the audit trail. Account IDs, session IDs, password hashes, and token digests remain internal except where an opaque identifier is needed by the signed token contract.
+
+## RBAC matrix
+
+Every authenticated route requires an active user and session. Conditions in a cell are mandatory. An empty entitlement is shown as **Denied**. Roles combine by union of explicit grants.
+
+| Capability | Anonymous | Customer | Venue owner | Venue manager | Venue operator | Administrator |
+|---|---|---|---|---|---|---|
+| `PUBLIC_DISCOVERY` | Published venues and slots | Published only | Published only | Published only | Published only | Published only |
+| `PROFILE_SELF_READ` | Denied | Own profile | Own profile | Own profile | Own profile | Own profile |
+| `BOOKING_SELF_WRITE`, `PAYMENT_SELF_ACCESS` | Denied | Own holds, cancellations, checkout, and refund status | Customer role required | Customer role required | Customer role required | Customer role required |
+| `BOOKING_SELF_READ`, `NOTIFICATION_SELF_READ` | Denied | Own booking and notification summaries | Customer role required | Customer role required | Customer role required | Customer role required |
+| `VENUE_CREATE` | Denied | Denied | Approved partner account | Approved partner account | Approved partner account | Denied unless independently an approved partner |
+| `VENUE_CATALOG_WRITE` | Denied | Denied | Member venue | Member venue | Denied | Denied |
+| `VENUE_OPERATIONS_WRITE` | Denied | Denied | Member venue | Member venue | Member venue | Denied |
+| `VENUE_BOOKINGS_READ` | Denied | Denied | Member venue | Member venue | Member venue | Denied |
+| `VENUE_REVENUE_READ` | Denied | Denied | Member venue | Denied | Denied | Denied |
+| `VENUE_MEMBERSHIP_MANAGE` | Denied | Denied | Member venue, subject to grant constraints | Denied | Denied | Denied |
+| `ADMIN_VENUE_APPROVAL`, `ADMIN_EXCEPTION_READ` | Denied | Denied | Denied | Denied | Denied | Platform approval and exception reads, including booking detail. Access audited. |
+| `ADMIN_ACCOUNT_DISABLE`, `ADMIN_EXCEPTION_RESOLVE` | Denied | Denied | Denied | Denied | Denied | Explicit platform permission and audited action |
+
+Venue role columns assume `PARTNER` and active membership. Venue creation instead checks partner approval because the venue and initial owner grant are created together. Catalog writes cover court and schedule management. Operations writes cover maintenance, walk-ins, and policy-permitted venue cancellations. Administrative workflows call the owning module and apply its state rules. An administrator has the explicit booking read entitlement described in the draft API for platform exceptions. Where applicable, venue and platform list queries filter by scope before pagination. There is no general administrator bypass.
+
+Identity resolves platform permissions through `role_permissions`. Venue Partnerships maps `OWNER`, `MANAGER`, and `OPERATOR` to venue-scoped permissions in the matrix. This mapping is policy owned by Venue Partnerships and never turns a venue membership into a platform role.
+
+An owner can grant or revoke manager and operator memberships within their venue. Owner transfers and administrator grants require separate controlled workflows. They cannot be granted by self-service, and ordinary membership updates must preserve at least one active owner. Treat missing membership or a resource in another venue as `404`. Return `403` when the caller lacks a required capability for a resource already in scope. Unauthenticated private calls receive `401`. Log privileged decisions with actor, target, result, and correlation ID. Keep personal data out of diagnostic logs.
+
+## Authentication and token lifecycle
+
+1. **Login** — `POST /api/v1/auth/login` normalizes email, applies rate limits, and verifies the password with the configured encoder. Use uniform invalid-credential responses for missing users, disabled users, and bad passwords. Verify a dummy hash on unknown accounts. Recheck active status under the account lock before creating a refresh family. Return the signed access token and raw opaque refresh token only after the transaction commits. Token responses use `Cache-Control: no-store`.
+2. **Authenticate a request** — Validate JWT signature against trusted keys, restrict algorithms, and verify issuer, audience, expiry, and any not-before claim. Use `sub` as the user UUID, `sid` as the session family UUID, and `jti` as a token identifier. Keep authorization data server-side. Check the current account and session and resolve current grants for private requests. The owning module checks the current membership and resource scope. A committed disable, logout, or grant revocation affects subsequent authorization checks. A request already authorized may complete unless the operation repeats the authorization check inside its write transaction. Deny access if authoritative checks are unavailable.
+3. **Refresh** — `POST /api/v1/auth/refresh` looks up the digest, locks user then family, and checks expiry, account status, revocation, and consumption. Mark the presented token consumed and insert one successor in the same transaction. Advance the idle deadline within the absolute limit. Reuse of a consumed token in a live family revokes the family and commits before returning `401 INVALID_CREDENTIALS`. Invalid, expired, or revoked tokens also return `401`. Clients serialize refreshes for a shared session. A lost rotation response can require signing in again.
+4. **Logout** — `POST /api/v1/auth/logout` revokes the matching token family, including when a known consumed token is used to identify it. It returns `204` for unknown or already-revoked tokens. Other device sessions remain active. Disable and credential reset revoke all families under the user lock.
+5. **Expiry and key rotation** — Reject expired access tokens and refresh sessions at the configured deadline. Proposed starting values are 10 minutes for access, seven days of refresh inactivity, and a 30-day absolute refresh limit. Keep signing keys outside the repository, sign with the active key, and retain retired verification keys through the maximum token lifetime and allowed clock skew. Emergency key withdrawal invalidates affected access tokens.
+
+The initial contract uses bearer access tokens and refresh tokens in request bodies over TLS. The native client stores refresh credentials using platform-protected storage. For the initial web portal, keep credentials in memory. Persistent browser sessions require a reviewed storage and CSRF design before implementation. Apply rate limits to sign-in and refresh. Protect privileged administration with MFA before production access is enabled. [Spring Security JWT validation](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html) · [RFC 9700 refresh-token rotation guidance](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.14.2)
+
+## Account and session states
+
+| State | Allowed behavior and transitions |
+|---|---|
+| Account `ACTIVE` | Sign-in, refresh, and scoped operations are allowed. An authorized disable moves it to `DISABLED`, revokes all families, and records an audit event. |
+| Account `DISABLED` | Sign-in, refresh, and private requests fail. Authorized reactivation restores eligibility and requires fresh sign-in. |
+| Family `ACTIVE` | One unconsumed token can rotate. Logout, replay, account disable, or credential reset revokes the family. |
+| Family `EXPIRED` | Derived when idle or absolute expiry is reached. Further refreshes fail. |
+| Family `REVOKED` | Terminal. Further access and refresh checks fail. |
+
+Email verification and enrollment, credential recovery UX, inactivity controls, and user deletion are outside this slice. Rate limits address repeated invalid credentials without adding a permanent lockout state.
+
+## Approval and implementation verification
+
+Review the venue-manager and operator grants, owner-only revenue, administrator exception scope, token durations, browser session policy, MFA requirements, and the cost of authoritative checks on private requests. These choices remain proposed until approved.
+
+Implementation tests should cover concurrent refresh and replay, lost refresh response, disable/reactivation, logout across devices, issuer and audience mismatch, signing-key rotation, role removal, cross-venue reads and writes, filtering before pagination, and unavailable authorization storage. Use a fixed clock for expiry boundaries and PostgreSQL integration tests for rotation and revocation transactions.
