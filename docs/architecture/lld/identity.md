@@ -17,6 +17,8 @@ Identity owns users, credentials, platform roles, permissions, and sessions. Ven
 
 Proposed storage uses `identity.permissions`, `identity.role_permissions`, `identity.refresh_sessions`, and `identity.refresh_tokens` alongside the ERD's existing user and role tables. Index sessions by user and expiry and tokens by digest and family. Use UTC instants. Retain grants and revocations in the audit trail. Account IDs, session IDs, password hashes, and token digests remain internal except where an opaque identifier is needed by the signed token contract.
 
+PS-024 implements the user, role, role grant, refresh session, and refresh token tables and their JPA mappings. Email storage uses trimmed, lowercase ASCII addresses, with PostgreSQL enforcing the canonical format and uniqueness. The token table stores 32-byte credential digests and enforces one unconsumed token per session. Permission tables and authentication flows remain design work.
+
 ## RBAC matrix
 
 Every authenticated route requires an active user and session. Conditions in a cell are mandatory. An empty entitlement is shown as **Denied**. Roles combine by union of explicit grants.
