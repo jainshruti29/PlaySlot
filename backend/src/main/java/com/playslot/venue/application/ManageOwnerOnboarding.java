@@ -186,23 +186,73 @@ class ManageOwnerOnboarding implements OwnerOnboarding {
 
     @Override
     @PreAuthorize("hasRole('PARTNER') && @resourceAccess.isSelf(authentication, #actor)")
-    public Court createCourt(UUID actor, UUID venueId, String name, List<UUID> sportIds, String key) {
+    public Court createCourt(UUID actor, UUID venueId, CourtDetails details, String key) {
         var current = venue(venueId, true);
         requireMembership(venueId, actor, Set.of("OWNER", "MANAGER"));
-        return once(actor, "venue:court:" + venueId, key, new CourtCommand(name, sportIds), Court.class, () -> {
+        Object fingerprint = details.status() == null && details.resourceType() == null && details.surface() == null
+            && details.capacity() == null && details.indoor() == null
+            ? new CourtCommand(details.name(), details.sportIds()) : details;
+        return once(actor, "venue:court:" + venueId, key, fingerprint, Court.class, () -> {
             if ("SUSPENDED".equals(current.approvalState())) {
                 throw new Rejected(STATE_CONFLICT);
             }
             UUID id = UUID.randomUUID();
+            VenueReviewCatalog.Court row;
             try {
-                catalog.createCourt(id, venueId, name, sportIds);
+                row = catalog.createCourt(id, venueId, courtDetails(details));
             } catch (IllegalArgumentException exception) {
                 throw new Rejected(INVALID_SPORT);
             }
             inventory.register(id);
             store.audit(actor, null, venueId, "COURT_CREATED", null);
-            return new Court(id, venueId, name, sportIds, "ACTIVE", 0);
+            return courtView(row);
         });
+    }
+
+    @Override
+    @PreAuthorize("hasRole('PARTNER') && @resourceAccess.isSelf(authentication, #actor)")
+    public List<Court> courts(UUID actor, UUID venueId) {
+        requireMembership(venueId, actor, Set.of("OWNER", "MANAGER", "OPERATOR"));
+        return catalog.courts(venueId).stream().map(ManageOwnerOnboarding::courtView).toList();
+    }
+
+    @Override
+    @PreAuthorize("hasRole('PARTNER') && @resourceAccess.isSelf(authentication, #actor)")
+    public Court editCourt(UUID actor, UUID venueId, UUID courtId, long version, CourtDetails details, String key) {
+        catalog.court(venueId, courtId).orElseThrow(() -> new Rejected(MISSING));
+        inventory.lock(List.of(courtId));
+        var currentVenue = venue(venueId, true);
+        requireMembership(venueId, actor, Set.of("OWNER", "MANAGER"));
+        var current = catalog.court(venueId, courtId).orElseThrow(() -> new Rejected(MISSING));
+        return once(actor, "court:edit:" + courtId, key, new EditCourtCommand(version, details), Court.class, () -> {
+            if (current.version() != version) {
+                throw new Rejected(VERSION_CONFLICT);
+            }
+            if ("SUSPENDED".equals(currentVenue.approvalState()) || "RETIRED".equals(current.status())) {
+                throw new Rejected(STATE_CONFLICT);
+            }
+            VenueReviewCatalog.Court updated;
+            try {
+                updated = catalog.editCourt(venueId, courtId, courtDetails(details));
+            } catch (IllegalArgumentException exception) {
+                throw new Rejected(INVALID_SPORT);
+            }
+            if ("PUBLISHED".equals(currentVenue.publicationState()) && !catalog.hasEligibleCourt(venueId)) {
+                throw new Rejected(STATE_CONFLICT);
+            }
+            store.audit(actor, null, venueId, "COURT_UPDATED", null);
+            return courtView(updated);
+        });
+    }
+
+    private static VenueReviewCatalog.CourtDetails courtDetails(CourtDetails details) {
+        return new VenueReviewCatalog.CourtDetails(details.name(), details.sportIds(), details.status(),
+            details.resourceType(), details.surface(), details.capacity(), details.indoor());
+    }
+
+    private static Court courtView(VenueReviewCatalog.Court court) {
+        return new Court(court.courtId(), court.venueId(), court.name(), court.sportIds(), court.status(),
+            court.version(), court.resourceType(), court.surface(), court.capacity(), court.indoor());
     }
 
     private void requireMembership(UUID venueId, UUID actor, Set<String> allowed) {
@@ -288,4 +338,5 @@ class ManageOwnerOnboarding implements OwnerOnboarding {
     private record ReviewCommand(long version, Decision decision, String reason) {}
     private record EditCommand(long version, Edit edit) {}
     private record CourtCommand(String name, List<UUID> sportIds) {}
+    private record EditCourtCommand(long version, CourtDetails details) {}
 }

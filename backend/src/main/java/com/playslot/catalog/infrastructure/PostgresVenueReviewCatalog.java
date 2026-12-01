@@ -6,6 +6,7 @@ import java.util.UUID;
 
 import com.playslot.catalog.application.port.in.VenueReviewCatalog;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -13,6 +14,16 @@ import org.springframework.transaction.annotation.Transactional;
 @Repository
 @Transactional(propagation = Propagation.MANDATORY)
 class PostgresVenueReviewCatalog implements VenueReviewCatalog {
+
+    private static final String COURTS = """
+        SELECT id, venue_id, name, status, version, resource_type, surface, capacity, indoor,
+            ARRAY(SELECT sport_id FROM catalog.court_sports WHERE court_id = c.id AND enabled ORDER BY sport_id)
+        FROM catalog.courts c
+        """;
+    private static final RowMapper<Court> COURT = (row, index) -> new Court(row.getObject(1, UUID.class),
+        row.getObject(2, UUID.class), row.getString(3), List.of((UUID[]) row.getArray(10).getArray()),
+        row.getString(4), row.getLong(5), row.getString(6), row.getString(7), row.getObject(8, Integer.class),
+        row.getObject(9, Boolean.class));
 
     private final JdbcTemplate jdbc;
 
@@ -110,15 +121,48 @@ class PostgresVenueReviewCatalog implements VenueReviewCatalog {
     }
 
     @Override
-    public void createCourt(UUID id, UUID venueId, String name, List<UUID> sportIds) {
+    public Court createCourt(UUID id, UUID venueId, CourtDetails details) {
         jdbc.update("""
-            INSERT INTO catalog.courts (id, venue_id, name, status, created_at, updated_at)
-            VALUES (?, ?, ?, 'ACTIVE', now(), now())
-            """, id, venueId, name);
+            INSERT INTO catalog.courts (id, venue_id, name, status, resource_type, surface, capacity, indoor, created_at, updated_at)
+            VALUES (?, ?, ?, coalesce(?, 'ACTIVE'), coalesce(?, 'COURT'), ?, ?, ?, now(), now())
+            """, id, venueId, details.name(), details.status(), details.resourceType(), details.surface(), details.capacity(),
+            details.indoor());
+        replaceCourtSports(id, details.sportIds());
+        return court(venueId, id).orElseThrow();
+    }
+
+    @Override
+    public List<Court> courts(UUID venueId) {
+        return jdbc.query(COURTS + " WHERE venue_id = ? ORDER BY name, id", COURT, venueId);
+    }
+
+    @Override
+    public Optional<Court> court(UUID venueId, UUID courtId) {
+        return jdbc.query(COURTS + " WHERE venue_id = ? AND id = ?", COURT, venueId, courtId).stream().findFirst();
+    }
+
+    @Override
+    public Court editCourt(UUID venueId, UUID courtId, CourtDetails details) {
+        jdbc.update("""
+            UPDATE catalog.courts SET name = coalesce(?, name), status = coalesce(?, status),
+                resource_type = coalesce(?, resource_type), surface = coalesce(?, surface),
+                capacity = coalesce(?, capacity), indoor = coalesce(?, indoor), version = version + 1,
+                updated_at = greatest(now(), updated_at) WHERE venue_id = ? AND id = ?
+            """, details.name(), details.status(), details.resourceType(), details.surface(), details.capacity(),
+            details.indoor(), venueId, courtId);
+        if (details.sportIds() != null) {
+            replaceCourtSports(courtId, details.sportIds());
+        }
+        return court(venueId, courtId).orElseThrow();
+    }
+
+    private void replaceCourtSports(UUID id, List<UUID> sportIds) {
+        jdbc.update("UPDATE catalog.court_sports SET enabled = false WHERE court_id = ? AND enabled", id);
         for (UUID sportId : sportIds) {
             if (jdbc.update("""
                 INSERT INTO catalog.court_sports (court_id, sport_id)
                 SELECT ?, sport.id FROM catalog.sports sport WHERE sport.id = ? AND sport.enabled
+                ON CONFLICT (court_id, sport_id) DO UPDATE SET enabled = true
                 """, id, sportId) != 1) {
                 throw new IllegalArgumentException("Use enabled sport IDs.");
             }

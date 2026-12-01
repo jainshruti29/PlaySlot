@@ -924,7 +924,34 @@ class FlywayMigrationIT {
         assertThat(venueCommand(client, resource + "/courts", ownerToken, "court", courtInput).body())
             .isEqualTo(created.body());
         String courtId = JsonPath.read(created.body(), "$.courtId");
+        UUID secondSport = jdbc.queryForObject("SELECT id FROM catalog.sports WHERE code = 'football'", UUID.class);
+        var turf = venueCommand(client, resource + "/courts", ownerToken, "turf", """
+            {"name":"Practice turf","resourceType":"TURF","surface":"Artificial grass","capacity":20,
+             "indoor":false,"status":"INACTIVE","sportIds":["%s","%s"]}
+            """.formatted(sport, secondSport));
+        assertThat(turf.statusCode()).isEqualTo(201);
+        String turfId = JsonPath.read(turf.body(), "$.courtId");
+        String scopedCourts = "/api/v1/partner/venues/" + venueId + "/courts";
+        var courtList = call(client, "GET", scopedCourts, ownerToken);
+        assertThat(courtList.statusCode()).isEqualTo(200);
+        List<String> resourceTypes = JsonPath.read(courtList.body(), "$[*].resourceType");
+        assertThat(resourceTypes).containsExactly("COURT", "TURF");
+        assertThat(call(client, "GET", scopedCourts, outsider.access()).statusCode()).isEqualTo(404);
         assertThat(venueCommand(client, lifecycle, ownerToken, "publish", publish).statusCode()).isEqualTo(200);
+        assertThat(venueRequest(client, "PATCH", resource + "/courts/" + courtId, ownerToken, "last-active",
+            "{\"status\":\"INACTIVE\",\"expectedVersion\":0}").statusCode()).isEqualTo(409);
+        String tuneTurf = "{\"status\":\"ACTIVE\",\"capacity\":24,\"expectedVersion\":0,\"sportIds\":[\"%s\"]}"
+            .formatted(secondSport);
+        assertThat(venueRequest(client, "PATCH", resource + "/courts/" + turfId, outsider.access(), "outside",
+            tuneTurf).statusCode()).isEqualTo(404);
+        var changed = venueRequest(client, "PATCH", resource + "/courts/" + turfId, ownerToken, "tune", tuneTurf);
+        assertThat(changed.statusCode()).isEqualTo(200);
+        int revisedCapacity = JsonPath.read(changed.body(), "$.capacity");
+        List<String> revisedSports = JsonPath.read(changed.body(), "$.sportIds");
+        assertThat(revisedCapacity).isEqualTo(24);
+        assertThat(revisedSports).containsExactly(secondSport.toString());
+        assertThat(jdbc.queryForObject("SELECT enabled FROM catalog.court_sports WHERE court_id = ? AND sport_id = ?",
+            Boolean.class, UUID.fromString(turfId), sport)).isFalse();
         var publicVenue = call(client, "GET", resource, null);
         assertThat(publicVenue.statusCode()).isEqualTo(200);
         assertThat(publicVenue.body()).contains("Court Park").doesNotContain("approvalState", "publicationState", "version");
@@ -969,7 +996,7 @@ class FlywayMigrationIT {
         assertThat(jdbc.queryForList("""
             SELECT version FROM flyway.flyway_schema_history
             WHERE success AND version IS NOT NULL ORDER BY installed_rank
-            """, String.class)).startsWith("1", "2", "3", "4", "5", "6", "7", "8", "9");
+            """, String.class)).startsWith("1", "2", "3", "4", "5", "6", "7", "8", "9", "10");
         assertThat(jdbc.queryForList("""
             SELECT extname FROM pg_extension WHERE extname IN ('postgis', 'btree_gist')
             """, String.class)).containsExactlyInAnyOrder("postgis", "btree_gist");

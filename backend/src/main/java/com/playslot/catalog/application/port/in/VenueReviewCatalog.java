@@ -17,7 +17,14 @@ public interface VenueReviewCatalog {
     Venue transition(UUID id, String state, boolean submitted);
     Venue edit(UUID id, Edit edit);
     Venue setPublication(UUID id, String state);
-    void createCourt(UUID id, UUID venueId, String name, List<UUID> sportIds);
+    record Court(UUID courtId, UUID venueId, String name, List<UUID> sportIds, String status, long version,
+                 String resourceType, String surface, Integer capacity, Boolean indoor) {}
+    record CourtDetails(String name, List<UUID> sportIds, String status, String resourceType, String surface,
+                        Integer capacity, Boolean indoor) {}
+    Court createCourt(UUID id, UUID venueId, CourtDetails details);
+    List<Court> courts(UUID venueId);
+    Optional<Court> court(UUID venueId, UUID courtId);
+    Court editCourt(UUID venueId, UUID courtId, CourtDetails details);
     List<UUID> courtIds(UUID venueId);
     boolean hasEligibleCourt(UUID venueId);
 }

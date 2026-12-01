@@ -653,6 +653,28 @@ paths:
           $ref: "#/components/responses/NotFound"
         "503":
           $ref: "#/components/responses/Unavailable"
+  "/partner/venues/{venueId}/courts":
+    get:
+      tags: ["Venues"]
+      operationId: "listPartnerCourts"
+      description: "List every physical resource at a venue, including inactive and retired resources, for an active venue member."
+      parameters:
+        - $ref: "#/components/parameters/VenueId"
+      responses:
+        "200":
+          description: "Venue resources."
+          content:
+            "application/json":
+              schema:
+                type: "array"
+                items:
+                  $ref: "#/components/schemas/Court"
+        "401":
+          $ref: "#/components/responses/InvalidAccessToken"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   "/venues/{venueId}/courts":
     post:
       tags: ["Venues"]
@@ -1867,6 +1889,21 @@ components:
       type: "object"
       required: ["name", "sportIds"]
       properties:
+        resourceType:
+          $ref: "#/components/schemas/Court/properties/resourceType"
+        surface:
+          type: "string"
+          minLength: 1
+          maxLength: 80
+        capacity:
+          type: "integer"
+          minimum: 1
+          maximum: 10000
+        indoor:
+          type: "boolean"
+        status:
+          type: "string"
+          enum: ["ACTIVE", "INACTIVE"]
         name:
           type: "string"
           minLength: 1
@@ -1884,6 +1921,16 @@ components:
       type: "object"
       required: ["expectedVersion"]
       properties:
+        resourceType:
+          $ref: "#/components/schemas/Court/properties/resourceType"
+        surface:
+          $ref: "#/components/schemas/CreateCourt/properties/surface"
+        capacity:
+          $ref: "#/components/schemas/CreateCourt/properties/capacity"
+        indoor:
+          $ref: "#/components/schemas/CreateCourt/properties/indoor"
+        status:
+          $ref: "#/components/schemas/Court/properties/status"
         expectedVersion:
           type: "integer"
           format: "int64"
@@ -1901,15 +1948,24 @@ components:
           minItems: 1
           maxItems: 50
           uniqueItems: true
-        retire:
-          type: "boolean"
-          const: true
       additionalProperties: false
       minProperties: 2
     Court:
       type: "object"
-      required: ["courtId", "venueId", "name", "sportIds", "status", "version"]
+      required: ["courtId", "venueId", "name", "sportIds", "status", "version", "resourceType", "surface", "capacity", "indoor"]
       properties:
+        resourceType:
+          type: "string"
+          enum: ["COURT", "TURF"]
+        surface:
+          type: ["string", "null"]
+          maxLength: 80
+        capacity:
+          type: ["integer", "null"]
+          minimum: 1
+          maximum: 10000
+        indoor:
+          type: ["boolean", "null"]
         courtId:
           type: "string"
           format: "uuid"
@@ -1930,7 +1986,7 @@ components:
           uniqueItems: true
         status:
           type: "string"
-          enum: ["ACTIVE", "RETIRED"]
+          enum: ["ACTIVE", "INACTIVE", "RETIRED"]
         version:
           type: "integer"
           format: "int64"

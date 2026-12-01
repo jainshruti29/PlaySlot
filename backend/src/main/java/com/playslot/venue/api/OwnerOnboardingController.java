@@ -14,6 +14,8 @@ import com.playslot.venue.application.port.in.OwnerOnboarding.Application;
 import com.playslot.venue.application.port.in.OwnerOnboarding.Venue;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.PositiveOrZero;
@@ -96,12 +98,45 @@ class OwnerOnboardingController {
     @PostMapping(path = "/venues/{venueId}/courts", consumes = "application/json")
     ResponseEntity<OwnerOnboarding.Court> createCourt(Authentication actor, @PathVariable UUID venueId,
                                                       @RequestHeader(KEY) String key, @Valid @RequestBody CourtInput input) {
-        var sportIds = input.sportIds().stream().distinct().sorted().toList();
-        if (sportIds.size() != input.sportIds().size()) {
+        if (input.status() == CourtStatus.RETIRED) {
+            throw invalid("Create the resource as active or inactive.");
+        }
+        var details = courtDetails(input.name(), input.sportIds(), input.status(), input.resourceType(),
+            input.surface(), input.capacity(), input.indoor());
+        var court = onboarding.createCourt(id(actor), venueId, details, key(key));
+        return ResponseEntity.status(HttpStatus.CREATED).cacheControl(CacheControl.noStore()).body(court);
+    }
+
+    @GetMapping("/partner/venues/{venueId}/courts")
+    ResponseEntity<List<OwnerOnboarding.Court>> courts(Authentication actor, @PathVariable UUID venueId) {
+        return privateResponse(onboarding.courts(id(actor), venueId));
+    }
+
+    @PatchMapping(path = "/venues/{venueId}/courts/{courtId}", consumes = "application/json")
+    ResponseEntity<OwnerOnboarding.Court> editCourt(Authentication actor, @PathVariable UUID venueId,
+        @PathVariable UUID courtId, @RequestHeader(KEY) String key, @Valid @RequestBody CourtUpdate input) {
+        var details = courtDetails(input.name(), input.sportIds(), input.status(), input.resourceType(),
+            input.surface(), input.capacity(), input.indoor());
+        if (details.name() == null && details.sportIds() == null && details.status() == null
+            && details.resourceType() == null && details.surface() == null && details.capacity() == null
+            && details.indoor() == null) {
+            throw invalid("Supply at least one court field to update.");
+        }
+        return privateResponse(onboarding.editCourt(id(actor), venueId, courtId, input.expectedVersion(), details, key(key)));
+    }
+
+    private static OwnerOnboarding.CourtDetails courtDetails(String name, List<UUID> sportIds, CourtStatus status,
+        ResourceType resourceType, String surface, Integer capacity, Boolean indoor) {
+        if ((name != null && name.isBlank()) || (surface != null && surface.isBlank())) {
+            throw invalid("Court name and surface must contain text when supplied.");
+        }
+        var sorted = sportIds == null ? null : sportIds.stream().distinct().sorted().toList();
+        if (sorted != null && sorted.size() != sportIds.size()) {
             throw invalid("Sport IDs must be unique.");
         }
-        var court = onboarding.createCourt(id(actor), venueId, input.name().strip(), sportIds, key(key));
-        return ResponseEntity.status(HttpStatus.CREATED).cacheControl(CacheControl.noStore()).body(court);
+        return new OwnerOnboarding.CourtDetails(name == null ? null : name.strip(), sorted,
+            status == null ? null : status.name(), resourceType == null ? null : resourceType.name(),
+            surface == null ? null : surface.strip(), capacity, indoor);
     }
 
     @GetMapping("/partner/venues/{venueId}")
@@ -200,8 +235,26 @@ class OwnerOnboardingController {
         }
     }
 
+    enum ResourceType { COURT, TURF }
+    enum CourtStatus { ACTIVE, INACTIVE, RETIRED }
+
     record CourtInput(@NotBlank @Size(max = 120) @Pattern(regexp = TEXT) String name,
-                      @NotNull @Size(min = 1, max = 50) List<@NotNull UUID> sportIds) {}
+                      @NotNull @Size(min = 1, max = 50) List<@NotNull UUID> sportIds, CourtStatus status,
+                      ResourceType resourceType, @Size(max = 80) @Pattern(regexp = TEXT) String surface,
+                      @Min(1) @Max(10000) Integer capacity, Boolean indoor) {
+        @JsonAnySetter public void rejectUnknown(String field, Object ignored) {
+            throw new IllegalArgumentException("Unexpected court field.");
+        }
+    }
+
+    record CourtUpdate(@NotNull @PositiveOrZero Long expectedVersion, @Size(max = 120) @Pattern(regexp = TEXT) String name,
+                       @Size(min = 1, max = 50) List<@NotNull UUID> sportIds, CourtStatus status,
+                       ResourceType resourceType, @Size(max = 80) @Pattern(regexp = TEXT) String surface,
+                       @Min(1) @Max(10000) Integer capacity, Boolean indoor) {
+        @JsonAnySetter public void rejectUnknown(String field, Object ignored) {
+            throw new IllegalArgumentException("Unexpected court field.");
+        }
+    }
 
     record VenueReview(@NotNull OwnerOnboarding.Decision action, @NotNull @PositiveOrZero Long expectedVersion,
                        @NotNull @Pattern(regexp = REASON) String reasonCode) {}

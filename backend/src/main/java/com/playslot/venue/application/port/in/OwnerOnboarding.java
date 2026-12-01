@@ -13,7 +13,12 @@ public interface OwnerOnboarding {
     record PublicVenue(UUID venueId, String name, Address address, double latitude, double longitude, String venueTimeZone,
                        List<String> amenities, List<String> media) {}
     record Edit(String name, Address address, Double latitude, Double longitude, List<String> amenities) {}
-    record Court(UUID courtId, UUID venueId, String name, List<UUID> sportIds, String status, long version) {}
+    record Court(UUID courtId, UUID venueId, String name, List<UUID> sportIds, String status, long version,
+                 String resourceType, String surface, Integer capacity, Boolean indoor) {
+        public Court { resourceType = resourceType == null ? "COURT" : resourceType; }
+    }
+    record CourtDetails(String name, List<UUID> sportIds, String status, String resourceType, String surface,
+                        Integer capacity, Boolean indoor) {}
     enum Lifecycle { SUBMIT, PUBLISH, WITHDRAW }
     enum Decision { APPROVE, REQUEST_CHANGES }
     enum ApplicationDecision { APPROVE, REJECT }
@@ -39,5 +44,7 @@ public interface OwnerOnboarding {
     Venue decide(UUID actor, UUID venueId, long version, Decision decision, String reason, String key);
     Venue edit(UUID actor, UUID venueId, long version, Edit update, String key);
     PublicVenue publicVenue(UUID venueId);
-    Court createCourt(UUID actor, UUID venueId, String name, List<UUID> sportIds, String key);
+    Court createCourt(UUID actor, UUID venueId, CourtDetails details, String key);
+    List<Court> courts(UUID actor, UUID venueId);
+    Court editCourt(UUID actor, UUID venueId, UUID courtId, long version, CourtDetails details, String key);
 }
