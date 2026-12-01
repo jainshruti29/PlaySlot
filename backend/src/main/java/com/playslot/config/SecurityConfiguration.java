@@ -13,6 +13,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.crypto.password.DelegatingPasswordEncoder;
@@ -25,6 +26,7 @@ import org.springframework.security.oauth2.server.resource.web.DefaultBearerToke
 import org.springframework.security.web.AuthenticationEntryPoint;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
+import org.springframework.security.web.util.matcher.OrRequestMatcher;
 import org.springframework.web.servlet.HandlerExceptionResolver;
 
 @Configuration(proxyBeanMethods = false)
@@ -45,8 +47,14 @@ class SecurityConfiguration {
     ) throws Exception {
         var paths = PathPatternRequestMatcher.withDefaults();
         var apiRequests = paths.matcher("/api/**");
-        var authRequests = paths.matcher(HttpMethod.POST, "/api/v1/auth/*");
+        var authRequests = new OrRequestMatcher(
+            paths.matcher(HttpMethod.POST, "/api/v1/auth/register"),
+            paths.matcher(HttpMethod.POST, "/api/v1/auth/login"),
+            paths.matcher(HttpMethod.POST, "/api/v1/auth/refresh"),
+            paths.matcher(HttpMethod.POST, "/api/v1/auth/logout"));
         var bearer = new DefaultBearerTokenResolver();
+        bearer.setAllowFormEncodedBodyParameter(false);
+        bearer.setAllowUriQueryParameter(false);
         AuthenticationEntryPoint entryPoint = (request, response, exception) -> {
             ApiProblemException problem = forbidden();
             if (apiRequests.matches(request)) {
@@ -58,6 +66,10 @@ class SecurityConfiguration {
             resolver.resolveException(request, response, null, problem);
         };
         return http.sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+            .formLogin(AbstractHttpConfigurer::disable)
+            .httpBasic(AbstractHttpConfigurer::disable)
+            .logout(AbstractHttpConfigurer::disable)
+            // API credentials are explicitly sent in a header or JSON body. Cookies confer no authority.
             .csrf(csrf -> csrf.ignoringRequestMatchers(apiRequests))
             .exceptionHandling(handling -> handling
                 .authenticationEntryPoint(entryPoint)
@@ -74,8 +86,7 @@ class SecurityConfiguration {
                 })))
             .authorizeHttpRequests(requests -> requests
                 .requestMatchers(HttpMethod.GET, "/actuator/health").permitAll()
-                .requestMatchers(HttpMethod.POST, "/api/v1/auth/register", "/api/v1/auth/login",
-                    "/api/v1/auth/refresh", "/api/v1/auth/logout").permitAll()
+                .requestMatchers(authRequests).permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/v1/me").authenticated()
                 .anyRequest().denyAll())
             .build();

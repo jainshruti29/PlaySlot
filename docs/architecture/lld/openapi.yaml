@@ -103,7 +103,7 @@ paths:
     post:
       tags: ["Identity"]
       operationId: "refresh"
-      description: "Rotate the opaque refresh token. Reuse of a consumed token revokes its family. Serve token responses with Cache-Control: no-store."
+      description: "Rotate the opaque refresh token supplied in JSON. Expired or revoked sessions return 401. Reuse of a consumed token revokes its live family. Clients serialize refresh and sign in again if the rotation response is lost. Serve token responses with Cache-Control: no-store."
       security: []
       requestBody:
         required: true
@@ -136,7 +136,7 @@ paths:
     post:
       tags: ["Identity"]
       operationId: "logout"
-      description: "Revoke the refresh family. An unknown token returns the same outcome."
+      description: "Revoke the refresh family identified by the supplied JSON refresh token, including a known consumed token. Unknown, expired, and already revoked sessions return the same 204 response."
       security: []
       requestBody:
         required: true

@@ -29,6 +29,8 @@ import com.playslot.identity.infrastructure.persistence.UserRoleId;
 import com.playslot.identity.infrastructure.persistence.UserRoleRepository;
 import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
@@ -222,6 +224,103 @@ class FlywayMigrationIT {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void rejectsRefreshAndBearerForExpiredSession(boolean absoluteExpiryReached) throws Exception {
+        try (var client = HttpClient.newHttpClient()) {
+            var pair = registerAndLogin(client);
+            UUID sessionId = sessions.findByUserId(pair.userId()).getFirst().id();
+            Instant now = Instant.now();
+            var expired = now.minusSeconds(60).atOffset(java.time.ZoneOffset.UTC);
+            var absoluteExpiry = absoluteExpiryReached ? expired : now.plusSeconds(3600).atOffset(java.time.ZoneOffset.UTC);
+            jdbc.update("""
+                UPDATE identity.refresh_sessions SET issued_at = now() - interval '30 days',
+                    idle_expires_at = ?, absolute_expires_at = ? WHERE id = ?
+                """, expired, absoluteExpiry, sessionId);
+            assertAuthFailure(refresh(client, pair.refresh()), "INVALID_CREDENTIALS");
+            assertAuthFailure(me(client, pair.access()), "INVALID_ACCESS_TOKEN");
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM identity.refresh_tokens WHERE session_id = ?",
+                Integer.class, sessionId)).isEqualTo(1);
+        }
+    }
+
+    @Test
+    void rejectsExpiredRefreshTokenAndCapsNewIdleDeadlineAtAbsoluteExpiry() throws Exception {
+        try (var client = HttpClient.newHttpClient()) {
+            var pair = registerAndLogin(client);
+            var family = sessions.findByUserId(pair.userId()).getFirst();
+            jdbc.update("""
+                UPDATE identity.refresh_sessions SET idle_expires_at = now() + interval '1 hour',
+                    absolute_expires_at = now() + interval '1 hour' WHERE id = ?
+                """, family.id());
+            var rotated = refresh(client, pair.refresh());
+            assertThat(rotated.statusCode()).isEqualTo(200);
+            var capped = sessions.findById(family.id()).orElseThrow();
+            assertThat(capped.idleExpiresAt()).isEqualTo(capped.absoluteExpiresAt());
+
+            jdbc.update("""
+                UPDATE identity.refresh_tokens SET issued_at = now() - interval '2 hours',
+                    expires_at = now() - interval '1 hour' WHERE session_id = ? AND consumed_at IS NULL
+                """, family.id());
+            assertAuthFailure(refresh(client, JsonPath.read(rotated.body(), "$.refreshToken")), "INVALID_CREDENTIALS");
+            assertThat(me(client, JsonPath.read(rotated.body(), "$.accessToken")).statusCode()).isEqualTo(200);
+        }
+    }
+
+    @Test
+    void logoutWithConsumedTokenRevokesSuccessorAndUnknownTokenIsNoOp() throws Exception {
+        try (var client = HttpClient.newHttpClient()) {
+            var pair = registerAndLogin(client);
+            var rotated = refresh(client, pair.refresh());
+            assertThat(rotated.statusCode()).isEqualTo(200);
+            String successor = JsonPath.read(rotated.body(), "$.refreshToken");
+            String access = JsonPath.read(rotated.body(), "$.accessToken");
+            assertThat(logout(client, "unrecognized-token").statusCode()).isEqualTo(204);
+            assertThat(me(client, access).statusCode()).isEqualTo(200);
+            assertThat(logout(client, pair.refresh()).statusCode()).isEqualTo(204);
+            assertAuthFailure(refresh(client, successor), "INVALID_CREDENTIALS");
+            assertAuthFailure(me(client, access), "INVALID_ACCESS_TOKEN");
+            UUID sessionId = sessions.findByUserId(pair.userId()).getFirst().id();
+            assertThat(jdbc.queryForObject("SELECT revocation_reason FROM identity.refresh_sessions WHERE id = ?",
+                String.class, sessionId)).isEqualTo("LOGOUT");
+        }
+    }
+
+    @Test
+    void browserCredentialsRequireBearerHeaderOrJsonAndCrossOriginPreflightReceivesNoGrant() throws Exception {
+        try (var client = HttpClient.newHttpClient()) {
+            var pair = registerAndLogin(client);
+            assertThat(pair.response().headers().firstValue("Set-Cookie")).isEmpty();
+            var cookieOnly = HttpRequest.newBuilder(uri("/api/v1/me"))
+                .header("Cookie", "access_token=" + pair.access() + "; refreshToken=" + pair.refresh())
+                .GET().build();
+            assertAuthFailure(client.send(cookieOnly, HttpResponse.BodyHandlers.ofString()), "INVALID_ACCESS_TOKEN");
+            var queryOnly = HttpRequest.newBuilder(uri("/api/v1/me?access_token=" + pair.access())).GET().build();
+            assertAuthFailure(client.send(queryOnly, HttpResponse.BodyHandlers.ofString()), "INVALID_ACCESS_TOKEN");
+            var formLogout = HttpRequest.newBuilder(uri("/api/v1/auth/logout"))
+                .header("Content-Type", "application/x-www-form-urlencoded")
+                .POST(HttpRequest.BodyPublishers.ofString("refreshToken=" + pair.refresh())).build();
+            assertThat(client.send(formLogout, HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(415);
+
+            var preflight = HttpRequest.newBuilder(uri("/api/v1/auth/refresh"))
+                .header("Origin", "https://untrusted.example.test")
+                .header("Access-Control-Request-Method", "POST")
+                .header("Access-Control-Request-Headers", "content-type")
+                .method("OPTIONS", HttpRequest.BodyPublishers.noBody()).build();
+            var preflightResponse = client.send(preflight, HttpResponse.BodyHandlers.ofString());
+            assertThat(preflightResponse.headers().firstValue("Access-Control-Allow-Origin")).isEmpty();
+            var rotated = refresh(client, pair.refresh());
+            assertThat(rotated.statusCode()).isEqualTo(200);
+            assertThat(rotated.headers().firstValue("Set-Cookie")).isEmpty();
+        }
+    }
+
+    private HttpResponse<String> logout(HttpClient client, String token) throws Exception {
+        return client.send(jsonRequest("/api/v1/auth/logout", """
+            {"refreshToken":"%s"}
+            """.formatted(token)), HttpResponse.BodyHandlers.ofString());
+    }
+
     private static final String LOGIN_PASSWORD = "test-only login password";
 
     private SignInFixture registerAndLogin(HttpClient client) throws Exception {
@@ -252,7 +351,7 @@ class FlywayMigrationIT {
     }
 
     private HttpResponse<String> me(HttpClient client, String token) throws Exception {
-        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/v1/me"))
+        var request = HttpRequest.newBuilder(uri("/api/v1/me"))
             .timeout(java.time.Duration.ofSeconds(15));
         if (token != null) {
             request.header("Authorization", "Bearer " + token);
@@ -338,11 +437,15 @@ class FlywayMigrationIT {
     }
 
     private HttpRequest jsonRequest(String path, String json) {
-        return HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
+        return HttpRequest.newBuilder(uri(path))
             .timeout(java.time.Duration.ofSeconds(15))
             .header("Content-Type", "application/json")
             .POST(HttpRequest.BodyPublishers.ofString(json))
             .build();
+    }
+
+    private URI uri(String path) {
+        return URI.create("http://127.0.0.1:" + port + path);
     }
 
     @Test
