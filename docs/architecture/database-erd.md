@@ -14,6 +14,10 @@ erDiagram
     ROLES ||--o{ USER_ROLES : grants
     USERS ||--o{ VENUE_MEMBERSHIPS : joins
     VENUES ||--o{ VENUE_MEMBERSHIPS : scopes
+    VENUES ||--o{ VENUE_AMENITIES : offers
+    AMENITIES ||--o{ VENUE_AMENITIES : classifies
+    VENUES ||--o{ VENUE_MEDIA : owns
+    VENUES ||--o{ VENUE_APPROVAL_DECISIONS : receives
     VENUES ||--o{ COURTS : contains
     VENUES ||--o{ VENUE_SCHEDULES : versions
     VENUE_SCHEDULES ||--o{ SCHEDULE_WINDOWS : defines
@@ -63,6 +67,30 @@ erDiagram
         text time_zone
         geography location
         text publication_state
+        text approval_state
+        bigint version
+    }
+    AMENITIES {
+        text code PK
+        boolean active
+    }
+    VENUE_AMENITIES {
+        uuid venue_id PK,FK
+        text amenity_code PK,FK
+    }
+    VENUE_MEDIA {
+        uuid id PK
+        uuid venue_id FK
+        text storage_key
+        text status
+        int position
+    }
+    VENUE_APPROVAL_DECISIONS {
+        uuid id PK
+        uuid venue_id FK
+        uuid actor_user_id FK
+        bigint reviewed_version
+        text action
     }
     COURTS {
         uuid id PK
@@ -186,7 +214,10 @@ The booking-to-claim line models one claim for each booking and an optional book
 
 | Table | Columns beyond common audit fields | Keys and checks |
 |---|---|---|
-| `catalog.venues` | `id uuid`, `name text`, `address text`, `location geography(Point,4326)`, `time_zone text`, `publication_state text`, `version bigint` | PK `id`. Require nonblank name and address. Validate latitude, longitude, and IANA zone in the owner before converting to geography. Publication in `DRAFT, PUBLISHED, WITHDRAWN`. |
+| `catalog.venues` | `id uuid`, `name text`, address lines, locality, region, postal code, country code, `location geography(Point,4326)`, `time_zone text`, `publication_state text`, `approval_state text`, `submitted_version bigint nullable`, `version bigint` | PK `id`. Validate coordinates and IANA zone. Publication in `DRAFT, PUBLISHED, WITHDRAWN`. Require approved state for published records. See the [venue LLD](lld/venue.md) for approval transitions. |
+| `catalog.amenities` and `catalog.venue_amenities` | Amenity code and active flag, with venue ID and amenity code in the join | PK amenity code and composite join PK. Join FKs to venue and amenity. New associations require an active code. |
+| `catalog.venue_media` | `id uuid`, `venue_id uuid`, `storage_key text`, `status text`, `alt_text text`, `position integer nullable` | PK media ID, FK venue, UQ storage key and venue/position for attached media. Position is nonnegative when present. Only ready records may have a position. |
+| `administration.venue_approval_decisions` | `id uuid`, `venue_id uuid`, `actor_user_id uuid`, `reviewed_version bigint`, `action text`, `reason_code text` | Append-only. PK decision ID, FKs to venue and actor. UQ venue and reviewed version. Decision and Catalog state commit together. |
 | `catalog.courts` | `id uuid`, `venue_id uuid`, `name text`, `status text`, `version bigint` | PK `id`. FK venue. Require nonblank name. Status in `ACTIVE, RETIRED`. Physical court ID stays stable across sport changes. |
 | `catalog.sports` | `id uuid`, `code text`, `name text`, `enabled boolean` | PK `id`, UQ `code`. Require nonblank name and canonical lowercase code. Disable to retain historical references. |
 | `catalog.court_sports` | `court_id uuid`, `sport_id uuid`, `enabled boolean` | PK `(court_id, sport_id)`. FKs to courts and sports. Deactivation retains the row and history. An FK proves association. The owning transaction checks current eligibility. |
@@ -245,7 +276,7 @@ Primary keys, unique constraints, and exclusions already create indexes. Add the
 | Query or operation | Index |
 |---|---|
 | Active venue membership and reverse role lookup | `venue_memberships (user_id, venue_id) WHERE revoked_at IS NULL` and `user_roles (role_code, user_id) WHERE revoked_at IS NULL`. Membership by venue and user uses the PK. |
-| Nearby published venues | GiST on `venues(location) WHERE publication_state = 'PUBLISHED'`. Filter with `ST_DWithin` and order by computed distance plus venue ID. Query predicates must match the partial index. [PostGIS ST_DWithin](https://postgis.net/docs/ST_DWithin.html) |
+| Nearby published venues | GiST on `venues(location) WHERE publication_state = 'PUBLISHED' AND approval_state = 'APPROVED'`. Filter with `ST_DWithin` and order by computed distance plus venue ID. Query predicates must match the partial index. [PostGIS ST_DWithin](https://postgis.net/docs/ST_DWithin.html) |
 | List venue courts and resolve sports filter | `courts (venue_id, status, id)`, `court_sports (sport_id, court_id) WHERE enabled`. |
 | Select schedule and expand court sessions | Schedule UQ `(venue_id, effective_from)` supports a backward revision lookup. Slot UQ `(court_id, starts_at, ends_at)` supports chronological court-window reads. |
 | Lookup availability conflicts and retirement candidates | The active-claim GiST exclusion index supports court and interval overlap. Add `court_claims (court_id, ends_at) WHERE released_at IS NULL` for future or in-progress claims if measured plans justify it. |

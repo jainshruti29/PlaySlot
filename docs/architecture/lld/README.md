@@ -97,6 +97,8 @@ Identity owns accounts, password hashes, platform roles, and hashed opaque refre
 
 ## Venues
 
+The [venue module design](venue.md) specifies structured addresses, media and amenities, approval and publication, and separate public, partner, and administration contracts.
+
 ### Components
 
 ```mermaid
@@ -168,7 +170,7 @@ sequenceDiagram
   end
 ```
 
-Venue Catalog owns address and coordinates, venue time zone, publication state, hours, and physical courts. The partner approval query gates venue creation. Catalog creation and the creator's membership grant through Partnerships share one transaction so a new venue retains an authorized manager. Newly created venues start as `DRAFT`. Venue publication and operating-hours mutation contracts are outside this slice. Court creation registers a Booking-owned inventory gate in the same transaction before exposing the court. Catalog and Booking lock the court gate before either modifies inventory eligibility. Retirement rejects future or in-progress active claims and the operation commits across the two owners. Name and supported sports edits use optimistic versions. A sport change that invalidates an eligible session or future claim requires a guarded policy before implementation. Out-of-scope IDs are hidden.
+Venue Catalog owns address and coordinates, venue time zone, publication state, hours, and physical courts. The partner approval query gates venue creation. Catalog creation and the creator's membership grant through Partnerships share one transaction so a new venue retains an authorized manager. Newly created venues start as `DRAFT`. Operating-hours mutations remain outside the venue lifecycle design. Court creation registers a Booking-owned inventory gate in the same transaction before exposing the court. Catalog and Booking lock the court gate before either modifies inventory eligibility. Retirement rejects future or in-progress active claims and the operation commits across the two owners. Name and supported sports edits use optimistic versions. A sport change that invalidates an eligible session or future claim requires a guarded policy before implementation. Out-of-scope IDs are hidden.
 
 ## Search
 

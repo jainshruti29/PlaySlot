@@ -258,21 +258,17 @@ paths:
     get:
       tags: ["Venues"]
       operationId: "getVenue"
-      description: "Public access is available for published venues. Supply a bearer token to view permitted unpublished venues as a venue member or platform admin."
-      security:
-        - {}
-        - BearerAuth: []
+      description: "Return the public projection of an approved, published venue. Hidden and unknown IDs return 404."
+      security: []
       parameters:
         - $ref: "#/components/parameters/VenueId"
       responses:
         "200":
-          description: "Visible venue."
+          description: "Public venue projection."
           content:
             "application/json":
               schema:
-                $ref: "#/components/schemas/Venue"
-        "401":
-          $ref: "#/components/responses/InvalidAccessToken"
+                $ref: "#/components/schemas/PublicVenue"
         "404":
           $ref: "#/components/responses/NotFound"
         "503":
@@ -327,6 +323,124 @@ paths:
                     title: "Request conflicts with current state."
                     status: 409
                     code: "VERSION_CONFLICT"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  "/partner/venues/{venueId}":
+    get:
+      tags: ["Venues"]
+      operationId: "getPartnerVenue"
+      description: "Private venue for a current member."
+      parameters:
+        - $ref: "#/components/parameters/VenueId"
+      responses:
+        "200":
+          description: "Private venue projection."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Venue"
+        "401":
+          $ref: "#/components/responses/InvalidAccessToken"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  "/partner/venues/{venueId}/lifecycle":
+    post:
+      tags: ["Venues"]
+      operationId: "transitionVenue"
+      description: "Owner submission, publication or withdrawal."
+      parameters:
+        - $ref: "#/components/parameters/VenueId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              $ref: "#/components/schemas/VenueLifecycleCommand"
+      responses:
+        "200":
+          description: "Private venue projection."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Venue"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "409":
+          description: "Version, idempotency or lifecycle conflict."
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          $ref: "#/components/responses/InvalidAccessToken"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  "/admin/venues/{venueId}":
+    get:
+      tags: ["Venues"]
+      operationId: "getVenueForReview"
+      description: "Private venue for an administrator with approval capability."
+      parameters:
+        - $ref: "#/components/parameters/VenueId"
+      responses:
+        "200":
+          description: "Private venue projection."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Venue"
+        "401":
+          $ref: "#/components/responses/InvalidAccessToken"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  "/admin/venues/{venueId}/decisions":
+    post:
+      tags: ["Venues"]
+      operationId: "decideVenue"
+      description: "Record an audited decision on the expected venue version."
+      parameters:
+        - $ref: "#/components/parameters/VenueId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              $ref: "#/components/schemas/VenueApprovalCommand"
+      responses:
+        "200":
+          description: "Private venue projection."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Venue"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "409":
+          description: "Version, idempotency or lifecycle conflict."
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          $ref: "#/components/responses/InvalidAccessToken"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
         "503":
           $ref: "#/components/responses/Unavailable"
   "/venues/{venueId}/courts":
@@ -1300,8 +1414,12 @@ components:
       additionalProperties: false
     CreateVenue:
       type: "object"
-      required: ["name", "latitude", "longitude", "venueTimeZone"]
+      required: ["name", "address", "latitude", "longitude", "venueTimeZone"]
       properties:
+        address:
+          $ref: "#/components/schemas/VenueAddress"
+        amenities:
+          $ref: "#/components/schemas/VenueAmenityCodes"
         name:
           type: "string"
           minLength: 1
@@ -1324,6 +1442,18 @@ components:
       type: "object"
       required: ["expectedVersion"]
       properties:
+        address:
+          $ref: "#/components/schemas/VenueAddress"
+        amenities:
+          $ref: "#/components/schemas/VenueAmenityCodes"
+        mediaIds:
+          type: "array"
+          maxItems: 12
+          uniqueItems: true
+          description: "Replace the ordered image list using ready media IDs that belong to this venue."
+          items:
+            type: "string"
+            format: "uuid"
         expectedVersion:
           type: "integer"
           format: "int64"
@@ -1348,8 +1478,17 @@ components:
         longitude: ["latitude"]
     Venue:
       type: "object"
-      required: ["venueId", "name", "latitude", "longitude", "venueTimeZone", "publicationState", "version"]
+      required: ["venueId", "name", "address", "latitude", "longitude", "venueTimeZone", "amenities", "media", "publicationState", "approvalState", "version"]
       properties:
+        address:
+          $ref: "#/components/schemas/VenueAddress"
+        amenities:
+          $ref: "#/components/schemas/VenueAmenityCodes"
+        media:
+          $ref: "#/components/schemas/VenueMedia"
+        approvalState:
+          type: "string"
+          enum: ["NOT_SUBMITTED", "IN_REVIEW", "APPROVED", "CHANGES_REQUESTED", "SUSPENDED"]
         venueId:
           type: "string"
           format: "uuid"
@@ -1379,6 +1518,103 @@ components:
           minimum: 0
           maximum: 9007199254740991
       additionalProperties: false
+    PublicVenue:
+      type: "object"
+      required: ["venueId", "name", "address", "latitude", "longitude", "venueTimeZone", "amenities", "media"]
+      additionalProperties: false
+      properties:
+        venueId:
+          $ref: "#/components/schemas/Venue/properties/venueId"
+        name:
+          $ref: "#/components/schemas/Venue/properties/name"
+        address:
+          $ref: "#/components/schemas/VenueAddress"
+        latitude:
+          $ref: "#/components/schemas/Venue/properties/latitude"
+        longitude:
+          $ref: "#/components/schemas/Venue/properties/longitude"
+        venueTimeZone:
+          $ref: "#/components/schemas/Venue/properties/venueTimeZone"
+        amenities:
+          $ref: "#/components/schemas/VenueAmenityCodes"
+        media:
+          $ref: "#/components/schemas/VenueMedia"
+    VenueAddress:
+      type: "object"
+      required: ["line1", "locality", "region", "postalCode", "countryCode"]
+      additionalProperties: false
+      properties:
+        line1:
+          type: "string"
+          minLength: 1
+          maxLength: 120
+        line2:
+          type: "string"
+          minLength: 1
+          maxLength: 120
+        locality:
+          type: "string"
+          minLength: 1
+          maxLength: 80
+        region:
+          type: "string"
+          minLength: 1
+          maxLength: 80
+        postalCode:
+          type: "string"
+          minLength: 1
+          maxLength: 20
+        countryCode:
+          type: "string"
+          pattern: "^[A-Z]{2}$"
+    VenueAmenityCodes:
+      type: "array"
+      maxItems: 50
+      uniqueItems: true
+      items:
+        type: "string"
+        pattern: "^[A-Z][A-Z0-9_]{0,31}$"
+    VenueMedia:
+      type: "array"
+      maxItems: 12
+      items:
+        type: "object"
+        additionalProperties: false
+        required: ["mediaId", "url", "altText"]
+        properties:
+          mediaId:
+            type: "string"
+            format: "uuid"
+          url:
+            type: "string"
+            format: "uri"
+          altText:
+            type: "string"
+            minLength: 1
+            maxLength: 160
+    VenueLifecycleCommand:
+      type: "object"
+      required: ["action", "expectedVersion"]
+      additionalProperties: false
+      properties:
+        action:
+          type: "string"
+          enum: ["SUBMIT", "PUBLISH", "WITHDRAW"]
+        expectedVersion:
+          $ref: "#/components/schemas/Venue/properties/version"
+    VenueApprovalCommand:
+      type: "object"
+      required: ["action", "expectedVersion", "reasonCode"]
+      additionalProperties: false
+      properties:
+        action:
+          type: "string"
+          enum: ["APPROVE", "REQUEST_CHANGES", "SUSPEND", "REOPEN"]
+        expectedVersion:
+          $ref: "#/components/schemas/Venue/properties/version"
+        reasonCode:
+          type: "string"
+          pattern: "^[A-Z][A-Z0-9_]{0,63}$"
     CreateCourt:
       type: "object"
       required: ["name", "sportIds"]

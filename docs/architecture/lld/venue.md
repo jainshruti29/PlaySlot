@@ -1,0 +1,76 @@
+# PS-033 — Venue lifecycle and authorization
+
+**Status** Proposed implementation design. The [OpenAPI contract](openapi.yaml) is the HTTP reference. The [modular monolith ADR](../adr/0001-modular-monolith.md), [court inventory ADR](../adr/0002-postgresql-court-inventory.md), and [identity RBAC matrix](identity.md) govern cross-module behavior.
+
+## Ownership and data model
+
+| Model | Storage and rules |
+|---|---|
+| Venue | Catalog owns `catalog.venues`. Use a UUID, name, structured address, PostGIS point, IANA time zone, publication state, aggregate version, and UTC audit timestamps. A venue contains physical courts. Court IDs and existing booking references survive withdrawal. |
+| Address | Treat line 1, optional line 2, locality, region, postal code, and ISO country code as a value object. Trim values, validate required fields and supported country at the boundary, and preserve country-specific postal formatting. Publish only the facility address. Contact and applicant information stays outside the public DTO. |
+| Location | Store one `geography(Point,4326)` value with longitude first at the PostGIS boundary. HTTP fields are named latitude and longitude and must be supplied together. Reject nonfinite and out-of-range coordinates. Search uses the published-venue GiST index. The pin and postal address are independently supplied and reviewed together. |
+| Amenities | Catalog owns a stable code directory and a venue join keyed by venue ID and amenity code. Only active codes can be newly attached. Writes replace the complete set and reject duplicates or unknown codes. Public reads expose codes for UI localization. |
+| Media | Catalog owns ordered venue images with opaque media ID, storage key, venue ID, alt text, and status (`PENDING`, `READY`, `REJECTED`). A verified upload becomes `READY` after format, size, and safety checks. Updates reference only ready media for that venue. The first image is the cover. Public reads expose a delivery URL and alt text, with no private object key or upload grant. |
+| Ownership | Venue Partnerships owns active `OWNER`, `MANAGER`, and `OPERATOR` memberships. `PARTNER` is a platform prerequisite and approved partner status is required to create a venue. Creation grants the creator `OWNER` in the same transaction as the draft. Membership changes use an audited Partnerships workflow and preserve at least one owner. Ownership transfer requires a separate controlled workflow. |
+| Approval | Administration records decisions against the submitted content version, with actor, UTC time, decision and reason code. Catalog persists the effective approval state and applies publication transitions. Resolve review details through restricted queries. Do not put reviewer notes in public venue responses. |
+
+```mermaid
+classDiagram
+  Venue "1" *-- "1" Address
+  Venue "1" *-- "1" Location
+  Venue "1" o-- "*" Amenity
+  Venue "1" *-- "*" Media
+  Venue "1" *-- "*" Court
+  Venue "1" <-- "*" VenueMembership : venue ID
+  Venue "1" <-- "*" ApprovalDecision : venue ID and version
+```
+
+## Approval and publication
+
+Approval and publication are separate. Effective public visibility requires `APPROVED` and `PUBLISHED`.
+
+```mermaid
+stateDiagram-v2
+  [*] --> NOT_SUBMITTED
+  NOT_SUBMITTED --> IN_REVIEW: owner submits
+  IN_REVIEW --> APPROVED: administrator approves
+  IN_REVIEW --> CHANGES_REQUESTED: administrator requests changes
+  CHANGES_REQUESTED --> IN_REVIEW: owner resubmits
+  APPROVED --> NOT_SUBMITTED: reviewable content changes
+  APPROVED --> SUSPENDED: administrator suspends
+  SUSPENDED --> CHANGES_REQUESTED: administrator reopens
+```
+
+| Action | Actor and preconditions | Result |
+|---|---|---|
+| Create | Approved partner | `DRAFT` and `NOT_SUBMITTED`. Write venue and creator membership together. |
+| Submit | Active owner. Draft or withdrawn, complete fields, at least one eligible court, and qualifying media ready if attached. | Freeze reviewable content while `IN_REVIEW`. Store the new aggregate version as the submitted version. |
+| Decide | Administrator with venue-approval capability. The decision must match the in-review version. | Approve or request changes. Publication stays private until the owner publishes. |
+| Publish | Active owner. Approved current content and eligible court configuration. | Set `PUBLISHED` and publish a versioned visibility event after commit. |
+| Withdraw | Active owner of a published venue. | Set `WITHDRAWN`. Approval remains valid until reviewable content changes. |
+| Suspend or reopen | Administrator with venue-approval capability and a reason. Suspension requires approval. | Suspension sets approval to `SUSPENDED` and withdraws a published venue. Reopening permits correction and resubmission without restoring visibility. |
+| Edit | Active owner or manager. Reviewable changes are allowed in draft or withdrawn state outside `IN_REVIEW` and `SUSPENDED`. | Changes to the name, address, point, amenities, or media invalidate approval. Initially set time zone at creation. Changing it after scheduling needs a separate migration workflow. |
+
+Approval decisions, membership checks and version changes must share the transaction for each command. Recheck active membership inside writes and resolve a court's venue from its persisted record. For publication changes that affect slot eligibility, acquire affected Booking court gates in stable UUID order before writing venue visibility, recheck the court set under the venue lock, and retry the transaction if it changed. New-court creation can register its new, unshared gate while holding the venue lock. Hold creation rechecks effective visibility after acquiring its court gate. Withdrawal and suspension stop new public holds and hide discovery results. Existing bookings, payments, and cancellations continue using their existing policies. Versioned outbox events refresh search and invalidate caches. Public detail and hold creation read authoritative visibility, so stale discovery results cannot reopen booking.
+
+## HTTP and authorization
+
+| Surface | Contract |
+|---|---|
+| Public | `GET /api/v1/venues/{venueId}` returns the public projection or `404` for missing or hidden venues. `GET /api/v1/search/venues` uses the same visibility policy. Public payloads omit workflow state, versions, reviewer notes, membership and private media metadata. |
+| Partner | `POST /api/v1/venues` creates a draft. `GET /api/v1/partner/venues/{venueId}` gives active members the private projection. `PATCH /api/v1/venues/{venueId}` edits catalog details. `POST /api/v1/partner/venues/{venueId}/lifecycle` accepts `SUBMIT`, `PUBLISH`, or `WITHDRAW` from an active owner. |
+| Administration | `GET /api/v1/admin/venues/{venueId}` reads the review projection. `POST /api/v1/admin/venues/{venueId}/decisions` accepts `APPROVE`, `REQUEST_CHANGES`, `SUSPEND`, or `REOPEN`. Enforce both `ADMIN` and the explicit approval capability and record the audit decision. |
+
+Private requests without valid credentials return `401`. Members with insufficient privileges receive `403` for in-scope venues. Missing venues and out-of-scope memberships return the same `404`. Managers may edit catalog details and operators may read permitted operational details. Neither role can submit, publish, withdraw, or grant ownership. An administrator has no general partner bypass.
+
+All writes use the existing idempotency convention for the actor, route and canonical body. Commands modifying an existing venue supply `expectedVersion`. Return `409 VERSION_CONFLICT` for stale versions and `409 VENUE_TRANSITION_INVALID` for blocked transitions. A repeated idempotency key with the same body returns its original result after rechecking authorization. Return `400` for invalid fields. Approval actor identity and venue membership IDs are server-derived. Media upload transport and ownership transfer are deferred. The metadata contract accepts only media IDs previously issued and verified by the Catalog upload workflow.
+
+Return scoped, short-lived media preview URLs on private reads when the venue is hidden. Public delivery serves only published, attached media. On withdrawal, remove media from public delivery and invalidate cached URLs. Review and publication require at least one eligible court. Withdraw the venue before removing its last eligible court.
+
+## Implementation verification
+
+- Reject partial coordinates, invalid zones, unknown amenities, another venue's media, and over-limit image collections.
+- Verify eligible creation and rollback of a failed owner grant. Race membership revocation against a write and check missing, foreign, operator, manager, owner, and administrator paths.
+- Test rejected and stale review decisions, idempotent retries, approve-and-publish, withdrawal, suspension, and resubmission. Verify that public projections omit private fields.
+- Race withdrawal or suspension against a new hold and new court creation. Verify that existing bookings remain operable and that delayed search updates cannot authorize a new hold.
+- Review the supported-country rules and media-upload policy before implementation.
