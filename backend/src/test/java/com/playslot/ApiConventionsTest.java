@@ -52,6 +52,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 class ApiConventionsTest {
 
     @org.springframework.test.context.bean.override.mockito.MockitoBean
+    private com.playslot.search.application.port.in.NearbyVenues nearbyVenues;
+
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
     private com.playslot.catalog.application.port.in.VenueScheduleCatalog venueScheduleCatalog;
 
     @org.springframework.test.context.bean.override.mockito.MockitoBean

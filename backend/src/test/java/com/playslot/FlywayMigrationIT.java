@@ -23,6 +23,7 @@ import com.playslot.catalog.infrastructure.persistence.VenueAmenityEntity;
 import com.playslot.catalog.infrastructure.persistence.VenueEntity;
 import com.playslot.catalog.infrastructure.persistence.VenueMediaEntity;
 import com.playslot.catalog.infrastructure.persistence.VenueSportEntity;
+import com.playslot.search.application.port.in.NearbyVenues;
 import com.playslot.venue.infrastructure.persistence.VenueMembershipEntity;
 import com.playslot.identity.infrastructure.persistence.RefreshSessionEntity;
 import com.playslot.identity.infrastructure.persistence.RefreshSessionRepository;
@@ -71,6 +72,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = "server.address=127.0.0.1")
 @Import(FlywayMigrationIT.AuthorizationTestEndpoints.class)
 class FlywayMigrationIT {
+
+    @Autowired
+    private NearbyVenues nearbyVenues;
 
     private static final Instant NOW = Instant.parse("2030-01-01T00:00:00Z");
     private static final String FIXTURE_HASH = "test-encoded-credential-fixture";
@@ -1339,6 +1343,71 @@ class FlywayMigrationIT {
             INSERT INTO venue.venue_memberships (venue_id, user_id, venue_role, created_at, updated_at)
             VALUES (?, ?, 'MANAGER', now(), now())
             """, id, userId));
+    }
+
+    @Test
+    @Transactional
+    void findsNearbyPublishedVenuesWithSpheroidalDistanceAndStablePaging() {
+        UUID tennis = jdbc.queryForObject("SELECT id FROM catalog.sports WHERE code = 'tennis'", UUID.class);
+        UUID football = jdbc.queryForObject("SELECT id FROM catalog.sports WHERE code = 'football'", UUID.class);
+        UUID first = UUID.fromString("00000000-0000-0000-0000-000000000001");
+        UUID second = UUID.fromString("00000000-0000-0000-0000-000000000002");
+        UUID further = UUID.randomUUID();
+        addSearchVenue(first, 12, "PUBLISHED", "ACTIVE", tennis, true);
+        addSearchVenue(second, 12, "PUBLISHED", "ACTIVE", tennis, true);
+        addSearchVenue(further, 12.01, "PUBLISHED", "ACTIVE", football, true);
+        addSearchVenue(UUID.randomUUID(), 12, "DRAFT", "ACTIVE", tennis, true);
+        addSearchVenue(UUID.randomUUID(), 12, "WITHDRAWN", "ACTIVE", tennis, true);
+        addSearchVenue(UUID.randomUUID(), 12, "PUBLISHED", "INACTIVE", tennis, true);
+        addSearchVenue(UUID.randomUUID(), 12, "PUBLISHED", "ACTIVE", tennis, false);
+        jdbc.update("UPDATE catalog.sports SET enabled = false WHERE id = ?", tennis);
+        assertThat(nearbyVenues.find(searchQuery(1500, tennis, 10, null)).items()).isEmpty();
+        jdbc.update("UPDATE catalog.sports SET enabled = true WHERE id = ?", tennis);
+
+        var firstPage = nearbyVenues.find(searchQuery(1500, null, 1, null));
+        assertThat(firstPage.items()).containsExactly(
+            new NearbyVenues.Venue(first, "Search Venue", 0));
+        var secondPage = nearbyVenues.find(searchQuery(1500, null, 10, firstPage.nextPosition()));
+        assertThat(secondPage.items()).containsExactly(
+            new NearbyVenues.Venue(second, "Search Venue", 0),
+            new NearbyVenues.Venue(further, "Search Venue", 1113));
+        assertThat(secondPage.nextPosition()).isNull();
+        assertThat(nearbyVenues.find(searchQuery(1113, football, 10, null)).items()).isEmpty();
+        assertThat(nearbyVenues.find(searchQuery(1114, football, 10, null)).items())
+            .extracting(NearbyVenues.Venue::venueId)
+            .containsExactly(further);
+    }
+
+    @Test
+    @Transactional
+    void searchesAcrossTheAntimeridian() {
+        UUID tennis = jdbc.queryForObject("SELECT id FROM catalog.sports WHERE code = 'tennis'", UUID.class);
+        UUID venue = UUID.randomUUID();
+        addSearchVenue(venue, -179.995, "PUBLISHED", "ACTIVE", tennis, true);
+
+        assertThat(nearbyVenues.find(new NearbyVenues.Query(0, 179.995, 1114, tennis, 10, null)).items())
+            .containsExactly(new NearbyVenues.Venue(venue, "Search Venue", 1113));
+    }
+
+    private NearbyVenues.Query searchQuery(int radius, UUID sport, int limit, NearbyVenues.Position after) {
+        return new NearbyVenues.Query(0, 12, radius, sport, limit, after);
+    }
+
+    private void addSearchVenue(UUID id, double longitude, String publication, String courtStatus, UUID sport,
+        boolean enabled) {
+        jdbc.update("""
+            INSERT INTO catalog.venues (id, name, address_line_1, locality, region, postal_code, country_code,
+                location, time_zone, publication_state, approval_state, created_at, updated_at)
+            VALUES (?, 'Search Venue', '1 Court Road', 'Test', 'Test', '00000', 'IN',
+                public.ST_SetSRID(public.ST_MakePoint(?, 0), 4326)::public.geography, 'UTC', ?, 'APPROVED', now(), now())
+            """, id, longitude, publication);
+        UUID courtId = UUID.randomUUID();
+        jdbc.update("""
+            INSERT INTO catalog.courts (id, venue_id, name, status, created_at, updated_at)
+            VALUES (?, ?, 'Search Court', ?, now(), now())
+            """, courtId, id, courtStatus);
+        jdbc.update("INSERT INTO catalog.court_sports (court_id, sport_id, enabled) VALUES (?, ?, ?)",
+            courtId, sport, enabled);
     }
 
     private UUID createVenue() {
