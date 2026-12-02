@@ -1155,7 +1155,7 @@ class FlywayMigrationIT {
         assertThat(jdbc.queryForList("""
             SELECT version FROM flyway.flyway_schema_history
             WHERE success AND version IS NOT NULL ORDER BY installed_rank
-            """, String.class)).startsWith("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13");
+            """, String.class)).startsWith("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14");
         assertThat(jdbc.queryForList("""
             SELECT extname FROM pg_extension WHERE extname IN ('postgis', 'btree_gist')
             """, String.class)).containsExactlyInAnyOrder("postgis", "btree_gist");
@@ -1393,7 +1393,70 @@ class FlywayMigrationIT {
         return new NearbyVenues.Query(0, 12, radius, sport, limit, after);
     }
 
-    private void addSearchVenue(UUID id, double longitude, String publication, String courtStatus, UUID sport,
+    @Test
+    @Transactional
+    void combinesCourtSportAmenitiesPriceAndDistanceWithStablePricePages() {
+        UUID tennis = jdbc.queryForObject("SELECT id FROM catalog.sports WHERE code = 'tennis'", UUID.class);
+        UUID football = jdbc.queryForObject("SELECT id FROM catalog.sports WHERE code = 'football'", UUID.class);
+        UUID cheap = UUID.randomUUID();
+        UUID expensive = UUID.randomUUID();
+        UUID unpriced = UUID.randomUUID();
+        UUID wrongType = UUID.randomUUID();
+        UUID missingAmenity = UUID.randomUUID();
+        UUID far = UUID.randomUUID();
+        addTurfOffer(cheap, 21.002, tennis, 1500, true);
+        addTurfOffer(expensive, 21.001, tennis, 2000, true);
+        addTurfOffer(unpriced, 21, tennis, 1, false);
+        addTurfOffer(wrongType, 21, football, 10, true);
+        jdbc.update("""
+            INSERT INTO catalog.courts (id, venue_id, name, status, created_at, updated_at)
+            VALUES (?, ?, 'Tennis Court', 'ACTIVE', now(), now())
+            """, wrongType, wrongType);
+        jdbc.update("INSERT INTO catalog.court_sports (court_id, sport_id) VALUES (?, ?)", wrongType, tennis);
+        addTurfOffer(missingAmenity, 21, tennis, 10, true);
+        jdbc.update("DELETE FROM catalog.venue_amenities WHERE venue_id = ? AND amenity_code = 'LIGHTING'", missingAmenity);
+        addTurfOffer(far, 21.02, tennis, 10, true);
+
+        var ascending = nearbyVenues.find(filteredSearch(tennis, 1500L, 2000L, NearbyVenues.Sort.PRICE_ASC, 1, null));
+        assertThat(ascending.items()).containsExactly(new NearbyVenues.Venue(cheap, "Search Venue", 223, 1500L));
+        assertThat(ascending.nextPosition()).isNotNull();
+        var remainder = nearbyVenues.find(filteredSearch(tennis, 1500L, 2000L, NearbyVenues.Sort.PRICE_ASC, 1,
+            ascending.nextPosition()));
+        assertThat(remainder.items()).containsExactly(new NearbyVenues.Venue(expensive, "Search Venue", 111, 2000L));
+        assertThat(remainder.nextPosition()).isNull();
+
+        var descending = nearbyVenues.find(filteredSearch(tennis, null, null, NearbyVenues.Sort.PRICE_DESC, 10, null));
+        assertThat(descending.items()).extracting(NearbyVenues.Venue::venueId)
+            .containsExactly(expensive, cheap, unpriced);
+        assertThat(descending.items().getLast().indicativePricePaise()).isNull();
+        var distance = nearbyVenues.find(filteredSearch(tennis, null, null, NearbyVenues.Sort.DISTANCE_ASC, 10, null));
+        assertThat(distance.items()).extracting(NearbyVenues.Venue::venueId)
+            .containsExactly(unpriced, expensive, cheap);
+        jdbc.update("UPDATE catalog.amenities SET active = false WHERE code = 'LIGHTING'");
+        assertThat(nearbyVenues.find(filteredSearch(tennis, null, null, NearbyVenues.Sort.DISTANCE_ASC, 10, null))
+            .items()).isEmpty();
+    }
+
+    private NearbyVenues.Query filteredSearch(UUID sport, Long min, Long max, NearbyVenues.Sort sort, int limit,
+        NearbyVenues.Position after) {
+        return new NearbyVenues.Query(0, 21, 1000, sport, NearbyVenues.CourtType.TURF,
+            List.of("PARKING", "LIGHTING", "PARKING"), min, max, sort, limit, after);
+    }
+
+    private void addTurfOffer(UUID venue, double longitude, UUID sport, long price, boolean fresh) {
+        UUID court = addSearchVenue(venue, longitude, "PUBLISHED", "ACTIVE", sport, true);
+        jdbc.update("UPDATE catalog.courts SET resource_type = 'TURF' WHERE id = ?", court);
+        jdbc.update("""
+            INSERT INTO catalog.venue_amenities (venue_id, amenity_code, created_at)
+            VALUES (?, 'PARKING', now()), (?, 'LIGHTING', now())
+            """, venue, venue);
+        jdbc.update("""
+            INSERT INTO search.indicative_offers (court_id, sport_id, starts_at, price_paise, fresh_until)
+            VALUES (?, ?, now() + interval '1 hour', ?, now() + CAST(? AS interval))
+            """, court, sport, price, fresh ? "1 day" : "-1 day");
+    }
+
+    private UUID addSearchVenue(UUID id, double longitude, String publication, String courtStatus, UUID sport,
         boolean enabled) {
         jdbc.update("""
             INSERT INTO catalog.venues (id, name, address_line_1, locality, region, postal_code, country_code,
@@ -1408,6 +1471,7 @@ class FlywayMigrationIT {
             """, courtId, id, courtStatus);
         jdbc.update("INSERT INTO catalog.court_sports (court_id, sport_id, enabled) VALUES (?, ?, ?)",
             courtId, sport, enabled);
+        return courtId;
     }
 
     private UUID createVenue() {

@@ -2,6 +2,12 @@
 
 **Status** Proposed for approval. This is a design contract. The [OpenAPI specification](openapi.yaml) describes the request and response shapes, and the [venue lifecycle](venue.md) defines publication eligibility.
 
+## Internal query implementation
+
+PS-044 and PS-045 provide the internal `NearbyVenues` query. It supports radius, sport, physical resource type (`COURT` or `TURF`), all-of active amenities, and inclusive indicative-price bounds. Sport, resource type, and the minimum price must come from the same eligible court and sport. A single SQL statement applies the filters before returning a distance- or price-ordered keyset page.
+
+Flyway V14 creates `search.indicative_offers` for public base prices in paise for 60-minute sessions. The query reads offers within seven days of the first-page anchor and checks freshness at each page read. A venue with no qualifying price remains discoverable without price bounds and sorts last in either price direction. Populating this projection from Pricing and exposing the public API are follow-up work.
+
 ## Search API
 
 `GET /api/v1/search/venues` is anonymous and returns at most one item per venue. The server applies visibility and every supplied filter before sorting and pagination.
