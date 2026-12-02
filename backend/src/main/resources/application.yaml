@@ -36,6 +36,10 @@ spring:
       mode: never
 
 playslot:
+  location:
+    provider: "${PLAYSLOT_LOCATION_PROVIDER:mock}"
+    mapbox-token: "${PLAYSLOT_MAPBOX_TOKEN:}"
+    timeout-ms: "${PLAYSLOT_LOCATION_TIMEOUT_MS:2000}"
   media:
     storage: "${PLAYSLOT_MEDIA_STORAGE:local}"
     local-directory: "${PLAYSLOT_MEDIA_LOCAL_DIRECTORY:.venue-photos}"

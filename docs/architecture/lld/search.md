@@ -4,6 +4,8 @@
 
 ## Internal query implementation
 
+PS-046 adds an internal location provider for forward and reverse geocoding and map marker links. The default local mock resolves Bengaluru and Mumbai without network calls. To enable Mapbox Geocoding v6, set `PLAYSLOT_LOCATION_PROVIDER=mapbox` and supply `PLAYSLOT_MAPBOX_TOKEN` through the backend secret environment. `PLAYSLOT_LOCATION_TIMEOUT_MS` defaults to 2000 and accepts 1–10,000 for Mapbox. Lookups return an empty result when there is no match and distinguish invalid locations, quota exhaustion, timeouts, and provider failures. Calls are single-attempt and temporary geocodes are ephemeral. Map marker links point to OpenStreetMap and contain the selected coordinates. [Mapbox Geocoding API](https://docs.mapbox.com/api/search/geocoding/)
+
 PS-044 and PS-045 provide the internal `NearbyVenues` query. It supports radius, sport, physical resource type (`COURT` or `TURF`), all-of active amenities, and inclusive indicative-price bounds. Sport, resource type, and the minimum price must come from the same eligible court and sport. A single SQL statement applies the filters before returning a distance- or price-ordered keyset page.
 
 Flyway V14 creates `search.indicative_offers` for public base prices in paise for 60-minute sessions. The query reads offers within seven days of the first-page anchor and checks freshness at each page read. A venue with no qualifying price remains discoverable without price bounds and sorts last in either price direction. Populating this projection from Pricing and exposing the public API are follow-up work.

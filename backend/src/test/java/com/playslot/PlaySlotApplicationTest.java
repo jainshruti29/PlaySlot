@@ -6,6 +6,8 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 
 import com.jayway.jsonpath.JsonPath;
+import com.playslot.search.application.port.in.LocationProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
@@ -14,6 +16,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
     "server.address=127.0.0.1",
+    "playslot.location.provider=mock",
     "spring.autoconfigure.exclude=org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration"
 })
 class PlaySlotApplicationTest {
@@ -58,6 +61,19 @@ class PlaySlotApplicationTest {
 
     @LocalServerPort
     private int port;
+
+    @Autowired
+    private LocationProvider locations;
+
+    @Test
+    void looksUpLocationsWithTheConfiguredMockProvider() {
+        var place = locations.geocode(new LocationProvider.AddressQuery("  Bengaluru ")).orElseThrow();
+        assertThat(place.coordinates()).isEqualTo(new LocationProvider.Coordinates(12.9716, 77.5946));
+        assertThat(locations.reverseGeocode(place.coordinates())).contains(place);
+        assertThat(locations.mapLink(place.coordinates()).toString())
+            .isEqualTo("https://www.openstreetmap.org/?mlat=12.9716&mlon=77.5946#map=15/12.9716/77.5946");
+        assertThat(locations.geocode(new LocationProvider.AddressQuery("Unknown place"))).isEmpty();
+    }
 
     @Test
     void startsWithPublicHealthAndDeniesOtherRequests() throws Exception {
