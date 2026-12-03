@@ -50,6 +50,8 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
@@ -114,6 +116,9 @@ class FlywayMigrationIT {
 
     @Autowired
     private JdbcTemplate jdbc;
+
+    @Autowired
+    private PlatformTransactionManager transactions;
 
     @Autowired private EntityManager entityManager;
     @Autowired private UserRepository users;
@@ -1401,6 +1406,64 @@ class FlywayMigrationIT {
 
         assertThat(nearbyVenues.find(new NearbyVenues.Query(0, 179.995, 1114, tennis, 10, null)).items())
             .containsExactly(new NearbyVenues.Venue(venue, "Search Venue", 1113, null, 0, -179.995));
+    }
+
+    @Test
+    void anonymousDiscoveryReturnsExactRadiusMatchesAndAnAccurateFirstPageIndicator() throws Exception {
+        UUID tennis = jdbc.queryForObject("SELECT id FROM catalog.sports WHERE code = 'tennis'", UUID.class);
+        UUID football = jdbc.queryForObject("SELECT id FROM catalog.sports WHERE code = 'football'", UUID.class);
+        var ids = java.util.stream.IntStream.rangeClosed(1, 25)
+            .mapToObj(index -> new UUID(0xc9efbda7b9314a22L, index)).toList();
+        var fixture = new TransactionTemplate(transactions);
+        fixture.executeWithoutResult(status -> {
+            for (UUID id : ids.subList(0, 20)) {
+                addSearchVenue(id, 64, "PUBLISHED", "ACTIVE", tennis, true);
+            }
+            addSearchVenue(ids.get(20), 64.01, "PUBLISHED", "ACTIVE", tennis, true);
+            addSearchVenue(ids.get(21), 64.01, "PUBLISHED", "ACTIVE", football, true);
+            addSearchVenue(ids.get(22), 64, "DRAFT", "ACTIVE", tennis, true);
+            addSearchVenue(ids.get(23), 64, "WITHDRAWN", "ACTIVE", tennis, true);
+            addSearchVenue(ids.get(24), 64, "PUBLISHED", "INACTIVE", tennis, true);
+        });
+        try (var client = HttpClient.newHttpClient()) {
+            String search = "/api/v1/discovery/venues?latitude=0&longitude=64&sportId=";
+            var within = call(client, "GET", search + tennis + "&radiusMeters=1113", null);
+            assertThat(within.statusCode()).isEqualTo(200);
+            List<String> visible = JsonPath.read(within.body(), "$.items[*].venueId");
+            assertThat(visible).containsExactlyElementsOf(ids.subList(0, 20).stream().map(UUID::toString).toList());
+            assertThat((Boolean) JsonPath.read(within.body(), "$.hasMore")).isFalse();
+
+            var lookahead = call(client, "GET", search + tennis + "&radiusMeters=1114", null);
+            assertThat(lookahead.statusCode()).isEqualTo(200);
+            assertThat((List<?>) JsonPath.read(lookahead.body(), "$.items")).hasSize(20);
+            assertThat((Boolean) JsonPath.read(lookahead.body(), "$.hasMore")).isTrue();
+
+            var outside = call(client, "GET", search + football + "&radiusMeters=1113", null);
+            assertThat(outside.statusCode()).isEqualTo(200);
+            assertThat((List<?>) JsonPath.read(outside.body(), "$.items")).isEmpty();
+            var boundary = call(client, "GET", search + football + "&radiusMeters=1114", null);
+            assertThat(boundary.statusCode()).isEqualTo(200);
+            assertThat((String) JsonPath.read(boundary.body(), "$.items[0].venueId")).isEqualTo(ids.get(21).toString());
+            assertThat((Integer) JsonPath.read(boundary.body(), "$.items[0].distanceMeters")).isEqualTo(1113);
+            assertThat((Double) JsonPath.read(boundary.body(), "$.items[0].longitude")).isEqualTo(64.01);
+            assertThat((Boolean) JsonPath.read(boundary.body(), "$.hasMore")).isFalse();
+
+            for (int invalidRadius : new int[] {0, 50_001}) {
+                assertThat(call(client, "GET", search + tennis + "&radiusMeters=" + invalidRadius, null).statusCode())
+                    .isEqualTo(400);
+            }
+        } finally {
+            fixture.executeWithoutResult(status -> {
+                for (UUID id : ids) {
+                    jdbc.update("""
+                        DELETE FROM catalog.court_sports
+                        WHERE court_id IN (SELECT id FROM catalog.courts WHERE venue_id = ?)
+                        """, id);
+                    jdbc.update("DELETE FROM catalog.courts WHERE venue_id = ?", id);
+                    jdbc.update("DELETE FROM catalog.venues WHERE id = ?", id);
+                }
+            });
+        }
     }
 
     private NearbyVenues.Query searchQuery(int radius, UUID sport, int limit, NearbyVenues.Position after) {
