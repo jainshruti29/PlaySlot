@@ -48,11 +48,11 @@ A successful result includes venue ID, display name, rounded distance in meters,
 | Access path | Index |
 |---|---|
 | Nearby approved, published venues | Existing `venues_visible_location_idx` GiST on geography with exactly the two visibility predicates. Keep those predicates in the indexed query. |
-| Active courts for candidate venue | Existing `courts_venue_idx (venue_id, status, id)`, court-sports PK `(court_id, sport_id)`, and sports PK. Use `court_sports_sport_idx` when the sport filter is selective. |
+| Active courts for candidate venue | `courts_venue_idx (venue_id, status, id)`, partial `courts_active_venue_type_idx (venue_id, resource_type, id)`, court-sports PK `(court_id, sport_id)`, and sports PK. Use `court_sports_sport_idx` when the sport filter is selective. |
 | Required amenities | Existing venue-amenity PK `(venue_id, amenity_code)`, reverse `venue_amenities_code_idx (amenity_code, venue_id)`, and amenity PK for the active check. |
 | Qualifying offers | Proposed Search-owned B-tree `(venue_id, sport_id, starts_at)` and a supporting `(venue_id, starts_at)` for unfiltered sport. Validate range plans and offer fan-out before adding price or availability partial indexes. |
 
-Sort results after exact eligibility and distance checks. Validate the plan with `EXPLAIN (ANALYZE, BUFFERS)` on representative dense and sparse distributions. Avoid treating a small-fixture sequential scan as evidence that the intended index is unusable.
+Sort results after exact eligibility and distance checks. The [search performance baseline](search-performance.md) records plans and latency for dense, sparse, combined-filter, and maximum-radius requests.
 
 ## Cursor and consistency
 
