@@ -88,6 +88,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class FlywayMigrationIT {
 
     @Autowired
+    private io.micrometer.core.instrument.MeterRegistry metrics;
+
+    @Autowired
     private DataSource dataSource;
 
     @Autowired
@@ -1195,7 +1198,7 @@ class FlywayMigrationIT {
         assertThat(jdbc.queryForList("""
             SELECT version FROM flyway.flyway_schema_history
             WHERE success AND version IS NOT NULL ORDER BY installed_rank
-            """, String.class)).startsWith("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20");
+            """, String.class)).startsWith("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21");
         assertThat(jdbc.queryForList("""
             SELECT extname FROM pg_extension WHERE extname IN ('postgis', 'btree_gist')
             """, String.class)).containsExactlyInAnyOrder("postgis", "btree_gist");
@@ -1844,8 +1847,30 @@ class FlywayMigrationIT {
             VALUES (?, ?, ?, ?, 30, 5000)
             """, UUID.randomUUID(), court, tennis, today);
         var morning = date.atTime(9, 0).atZone(zone).toInstant();
-        addAvailabilityClaim(court, "HELD", morning, "now() + interval '1 hour'", "null");
+        String availabilityPath = "/api/v1/courts/" + court + "/slots?date=" + date;
+        try (var client = HttpClient.newHttpClient()) {
+            assertThat((List<?>) JsonPath.read(call(client, "GET", availabilityPath, null).body(), "$.slots")).hasSize(10);
+            assertThat((List<?>) JsonPath.read(call(client, "GET", availabilityPath, null).body(), "$.slots")).hasSize(10);
+            if ("true".equals(System.getenv("PLAYSLOT_SLOT_CACHE_ENABLED"))) {
+                assertThat(metrics.get("playslot.slots.cache.reads").tag("outcome", "hit").counter().count())
+                    .isGreaterThan(0);
+            }
+            addAvailabilityClaim(court, "HELD", morning, "now() + interval '1 hour'", "null");
+            List<String> afterHold = JsonPath.read(call(client, "GET", availabilityPath, null).body(), "$.slots[*].startsAt");
+            assertThat(afterHold).hasSize(9).doesNotContain(morning.toString());
+        }
+        UUID previousCacheVersion = jdbc.queryForObject("""
+            SELECT version FROM availability.court_slot_cache_versions WHERE court_id = ?
+            """, UUID.class, court);
+        jdbc.update("""
+            UPDATE availability.slots SET status = 'WITHDRAWN', withdrawn_at = now()
+            WHERE court_id = ? AND starts_at = CAST(? AS timestamptz)
+            """, court, morning.plusSeconds(12600).toString());
+        assertThat(jdbc.queryForObject("""
+            SELECT version FROM availability.court_slot_cache_versions WHERE court_id = ?
+            """, UUID.class, court)).isNotEqualTo(previousCacheVersion);
         addAvailabilityClaim(court, "BOOKED", morning.plusSeconds(1800), "null", "null");
+        rejectedWith("23P01", () -> addAvailabilityClaim(court, "BOOKED", morning.plusSeconds(1800), "null", "null"));
         addAvailabilityClaim(court, "MAINTENANCE", morning.plusSeconds(3600), "null", "null");
         addAvailabilityClaim(court, "HELD", morning.plusSeconds(9000), "now() - interval '1 hour'", "null");
         addAvailabilityClaim(court, "BOOKED", morning.plusSeconds(10800), "null", "now()");
@@ -1867,8 +1892,7 @@ class FlywayMigrationIT {
             assertThat(response.statusCode()).isEqualTo(200);
             assertThat(response.headers().firstValue("Cache-Control")).contains("no-store");
             List<String> starts = JsonPath.read(response.body(), "$.courts[0].slots[*].startsAt");
-            assertThat(starts).containsExactly(morning.plusSeconds(9000).toString(),
-                morning.plusSeconds(10800).toString(), morning.plusSeconds(12600).toString());
+            assertThat(starts).containsExactly(morning.plusSeconds(9000).toString(), morning.plusSeconds(10800).toString());
             assertThat((Integer) JsonPath.read(response.body(), "$.courts[0].slots[0].pricePaise")).isEqualTo(5000);
             assertThat((Integer) JsonPath.read(response.body(), "$.courts[0].slots[0].durationMinutes")).isEqualTo(30);
             assertThat((String) JsonPath.read(response.body(), "$.courts[0].slots[0].status")).isEqualTo("AVAILABLE");

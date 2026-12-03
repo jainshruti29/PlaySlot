@@ -65,16 +65,18 @@ class ReadAvailability implements FindAvailability {
             .filter(court -> query.courtId() != null || query.sportId() == null
                 || court.sportIds().contains(query.sportId()))
             .map(court -> new Court(court.courtId(), readCourt(venue.venueId(), court, query.sportId(), zone,
-                today, lastDay, from, to, asOf))).toList();
+                today, lastDay, from, to, asOf, query.date()))).toList();
         return new Venue(venue.venueId(), venue.timeZone(), asOf, results);
     }
 
     private List<Slot> readCourt(UUID venueId, VenueScheduleCatalog.PublicCourt court, UUID sportId, ZoneId zone,
-                                LocalDate today, LocalDate lastDay, Instant from, Instant to, Instant asOf) {
+                                LocalDate today, LocalDate lastDay, Instant from, Instant to, Instant asOf,
+                                LocalDate requestedDate) {
         if (!from.isBefore(to) || (sportId != null && !court.sportIds().contains(sportId))) {
             return List.of();
         }
-        var active = slots.active(court.courtId(), from, to);
+        var active = requestedDate == null ? slots.active(court.courtId(), from, to)
+            : slots.activeDay(court.courtId(), CourtSlotCalendar.day(requestedDate, zone));
         if (active.isEmpty()) {
             return List.of();
         }

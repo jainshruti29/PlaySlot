@@ -57,6 +57,14 @@ PS-055 adds venue-local date queries at `GET /api/v1/venues/{venueId}/availabili
 
 V19 creates the Booking-owned physical claim table and the overlap constraint. The read adapter ignores expired holds and released claims. Booking commands that create, confirm or release claims remain subsequent work. Availability responses and tests use persisted claims directly.
 
+### Redis strategy
+
+PS-058 caches active slot identities and UTC bounds for recurring court/day views. These inputs are shared by every sport filter on that court/date. The cache can avoid fetching an entire day's slot rows on a hit. Arbitrary UTC windows, holds, bookings, maintenance, publication, calendar eligibility, and prices continue to read PostgreSQL. There is no claimed production latency improvement. The cache is opt-in until hit rates and end-to-end latency justify enabling it for a workload.
+
+Set `PLAYSLOT_SLOT_CACHE_ENABLED=true` to enable it. The key includes the court ID, UTC day bounds and a PostgreSQL version token. Flyway V21 refreshes the token in the same transaction as slot inserts, updates and deletes. Old keys become unreachable after commit and expire within the configured TTL. Booking claims and calendar edits are read live, including when the slot list is served from Redis. No booking write uses Redis, and the PostgreSQL exclusion constraint remains the final overlap guard.
+
+The default TTL is 10 seconds and `PLAYSLOT_SLOT_CACHE_TTL_SECONDS` accepts 1–30. Configure `REDIS_HOST`, `REDIS_PORT`, `REDIS_PASSWORD`, and `PLAYSLOT_SLOT_CACHE_TLS` as appropriate. The connect and socket timeout defaults to 100 ms and can be set with `PLAYSLOT_SLOT_CACHE_TIMEOUT_MS` from 1 to 2,000. Redis failures fall back to PostgreSQL and briefly bypass Redis. The `playslot.slots.cache.reads` metric reports hit, miss, bypass, invalid and unavailable outcomes.
+
 ## Schedules, closures, and atomic writes
 
 | Command | Boundary and failure outcome |

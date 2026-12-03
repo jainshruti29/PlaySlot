@@ -37,6 +37,14 @@ spring:
 
 playslot:
   slots:
+    cache:
+      enabled: "${PLAYSLOT_SLOT_CACHE_ENABLED:false}"
+      host: "${REDIS_HOST:127.0.0.1}"
+      port: "${REDIS_PORT:6379}"
+      password: "${REDIS_PASSWORD:}"
+      tls: "${PLAYSLOT_SLOT_CACHE_TLS:false}"
+      ttl-seconds: "${PLAYSLOT_SLOT_CACHE_TTL_SECONDS:10}"
+      timeout-ms: "${PLAYSLOT_SLOT_CACHE_TIMEOUT_MS:100}"
     generation:
       enabled: "${PLAYSLOT_SLOT_GENERATION_ENABLED:false}"
       initial-delay-ms: "${PLAYSLOT_SLOT_GENERATION_INITIAL_DELAY_MS:60000}"

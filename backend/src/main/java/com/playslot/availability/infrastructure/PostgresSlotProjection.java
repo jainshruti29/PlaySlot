@@ -12,6 +12,7 @@ import com.playslot.availability.application.port.in.GenerateSlots.Result;
 import com.playslot.availability.application.port.out.SlotProjection;
 import com.playslot.availability.domain.SlotGrid.Interval;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -21,9 +22,11 @@ import org.springframework.transaction.annotation.Transactional;
 class PostgresSlotProjection implements SlotProjection {
 
     private final JdbcTemplate jdbc;
+    private final ObjectProvider<RedisSlotDayCache> cache;
 
-    PostgresSlotProjection(JdbcTemplate jdbc) {
+    PostgresSlotProjection(JdbcTemplate jdbc, ObjectProvider<RedisSlotDayCache> cache) {
         this.jdbc = jdbc;
+        this.cache = cache;
     }
 
     @Override
@@ -46,6 +49,21 @@ class PostgresSlotProjection implements SlotProjection {
             """, (row, index) -> new StoredSlot(row.getObject(1, UUID.class),
                 new Interval(row.getObject(2, OffsetDateTime.class).toInstant(),
                     row.getObject(3, OffsetDateTime.class).toInstant())), courtId, utc(from), utc(to));
+    }
+
+    @Override
+    public List<StoredSlot> activeDay(UUID courtId, Interval day) {
+        var redis = cache.getIfAvailable();
+        if (redis == null) {
+            return active(courtId, day.start(), day.end());
+        }
+        var versions = jdbc.queryForList("""
+            SELECT version FROM availability.court_slot_cache_versions WHERE court_id = ?
+            """, UUID.class, courtId);
+        if (versions.isEmpty()) {
+            return active(courtId, day.start(), day.end());
+        }
+        return redis.read(courtId, versions.getFirst(), day, () -> active(courtId, day.start(), day.end()));
     }
 
     @Override
