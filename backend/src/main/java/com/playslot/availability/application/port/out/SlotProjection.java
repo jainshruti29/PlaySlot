@@ -10,7 +10,11 @@ import com.playslot.availability.domain.SlotGrid.Interval;
 
 public interface SlotProjection {
 
+    record StoredSlot(UUID id, Interval interval) {}
+
     int durationMinutes(UUID courtId, LocalDate date);
+
+    List<StoredSlot> active(UUID courtId, Instant from, Instant to);
 
     Result reconcile(UUID courtId, LocalDate date, Interval day, List<Interval> desired, Instant now);
 }

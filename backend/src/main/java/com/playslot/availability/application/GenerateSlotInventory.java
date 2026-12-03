@@ -8,7 +8,7 @@ import java.util.UUID;
 
 import com.playslot.availability.application.port.in.GenerateSlots;
 import com.playslot.availability.application.port.out.SlotProjection;
-import com.playslot.availability.domain.SlotGrid;
+import com.playslot.availability.domain.SlotGrid.Interval;
 import com.playslot.booking.application.port.in.CourtInventoryGates;
 import com.playslot.catalog.application.port.in.VenueScheduleCatalog;
 import org.springframework.stereotype.Service;
@@ -20,12 +20,15 @@ class GenerateSlotInventory implements GenerateSlots {
     private final VenueScheduleCatalog calendar;
     private final CourtInventoryGates gates;
     private final SlotProjection slots;
+    private final CourtSlotCalendar slotCalendar;
     private final Clock clock;
 
-    GenerateSlotInventory(VenueScheduleCatalog calendar, CourtInventoryGates gates, SlotProjection slots, Clock clock) {
+    GenerateSlotInventory(VenueScheduleCatalog calendar, CourtInventoryGates gates, SlotProjection slots,
+                          CourtSlotCalendar slotCalendar, Clock clock) {
         this.calendar = calendar;
         this.gates = gates;
         this.slots = slots;
+        this.slotCalendar = slotCalendar;
         this.clock = clock;
     }
 
@@ -51,17 +54,9 @@ class GenerateSlotInventory implements GenerateSlots {
             return new Result(0, 0);
         }
 
-        var day = new SlotGrid.Interval(date.atStartOfDay(zone).toInstant(),
-            date.plusDays(1).atStartOfDay(zone).toInstant());
-        var desired = List.<SlotGrid.Interval>of();
-        if (court.eligible() && day.start().isBefore(day.end())) {
-            var windows = calendar.hours(court.venueId(), date, calendar.hasException(court.venueId(), date)).stream()
-                .map(window -> new SlotGrid.Window(window.startMinute(), window.endMinute())).toList();
-            var closures = calendar.closures(court.venueId(), day.start(), day.end()).stream()
-                .filter(closure -> closure.courtId() == null || closure.courtId().equals(courtId))
-                .map(closure -> new SlotGrid.Interval(closure.startsAt(), closure.endsAt())).toList();
-            desired = SlotGrid.cells(date, zone, slots.durationMinutes(courtId, date), windows, closures, now);
-        }
+        var day = CourtSlotCalendar.day(date, zone);
+        List<Interval> desired = court.eligible()
+            ? slotCalendar.cells(court.venueId(), courtId, date, zone, now) : List.of();
         return slots.reconcile(courtId, date, day, desired, now);
     }
 }

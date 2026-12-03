@@ -1284,17 +1284,58 @@ paths:
           $ref: "#/components/responses/RateLimited"
         "503":
           $ref: "#/components/responses/Unavailable"
+  "/venues/{venueId}/availability":
+    get:
+      tags: ["Slots"]
+      operationId: "getVenueAvailability"
+      description: "Read available slots on a venue-local date for all eligible courts or one selected court."
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/VenueId"
+        - name: "date"
+          in: "query"
+          required: true
+          schema:
+            type: "string"
+            format: "date"
+        - name: "courtId"
+          in: "query"
+          schema:
+            type: "string"
+            format: "uuid"
+        - name: "sportId"
+          in: "query"
+          schema:
+            type: "string"
+            format: "uuid"
+      responses:
+        "200":
+          description: "Current advisory availability for the selected venue."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/VenueAvailability"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/InvalidTimeWindow"
   "/courts/{courtId}/slots":
     get:
       tags: ["Slots"]
       operationId: "getCourtSlots"
-      description: "Read published court sessions fully contained in the half-open UTC window, with advisory availability. The maximum window is 31 days."
+      description: "Read available slots for a published court. Supply a venue-local date or both UTC boundaries for a half-open window of at most 31 days."
       security: []
       parameters:
         - $ref: "#/components/parameters/CourtId"
+        - name: "date"
+          in: "query"
+          schema:
+            type: "string"
+            format: "date"
         - name: "from"
           in: "query"
-          required: true
           description: "Inclusive start."
           schema:
             type: "string"
@@ -1302,7 +1343,6 @@ paths:
             pattern: "Z$"
         - name: "to"
           in: "query"
-          required: true
           description: "Exclusive end."
           schema:
             type: "string"
@@ -1331,7 +1371,10 @@ paths:
                     startsAt: "2027-01-03T10:00:00Z"
                     endsAt: "2027-01-03T11:00:00Z"
                     sportIds: ["123e4567-e89b-12d3-a456-426614174002"]
+                    durationMinutes: 60
+                    pricePaise: 65000
                     available: true
+                    status: "AVAILABLE"
         "400":
           $ref: "#/components/responses/ValidationError"
         "404":
@@ -2540,7 +2583,7 @@ components:
       additionalProperties: false
     Slot:
       type: "object"
-      required: ["slotId", "startsAt", "endsAt", "sportIds", "available"]
+      required: ["slotId", "startsAt", "endsAt", "sportIds", "durationMinutes", "pricePaise", "available", "status"]
       properties:
         slotId:
           type: "string"
@@ -2563,6 +2606,18 @@ components:
           uniqueItems: true
         available:
           type: "boolean"
+          const: true
+        durationMinutes:
+          type: "integer"
+          enum: [15, 30, 60]
+        pricePaise:
+          type: ["integer", "null"]
+          minimum: 0
+          maximum: 9007199254740991
+          description: "Indicative INR paise for the requested sport, or the lowest configured rate across eligible sports. Null means unpriced."
+        status:
+          type: "string"
+          const: "AVAILABLE"
       additionalProperties: false
     SlotWindow:
       type: "object"
@@ -2584,6 +2639,34 @@ components:
           type: "array"
           items:
             $ref: "#/components/schemas/Slot"
+      additionalProperties: false
+    VenueAvailability:
+      type: "object"
+      required: ["venueId", "venueTimeZone", "asOf", "courts"]
+      properties:
+        venueId:
+          type: "string"
+          format: "uuid"
+        venueTimeZone:
+          type: "string"
+        asOf:
+          type: "string"
+          format: "date-time"
+          pattern: "Z$"
+        courts:
+          type: "array"
+          items:
+            type: "object"
+            required: ["courtId", "slots"]
+            properties:
+              courtId:
+                type: "string"
+                format: "uuid"
+              slots:
+                type: "array"
+                items:
+                  $ref: "#/components/schemas/Slot"
+            additionalProperties: false
       additionalProperties: false
     MaintenanceRequest:
       type: "object"

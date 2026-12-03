@@ -53,6 +53,10 @@ A closure that overlaps even part of a slot blocks the entire cell. The overlap 
 
 Public `GET /api/v1/courts/{courtId}/slots` exposes the existing `available` boolean, UTC bounds, supported sport IDs and response `asOf`, with the venue timezone for display. A published eligible court can return an empty window. A hidden or inactive court returns `404`; inverted or over-31-day UTC windows return `422`; missing or malformed parameters return `400`. Return current generated sessions fully contained in `[from,to)`, ordered by start then ID. A future request beyond the generation horizon returns only generated sessions. Availability describes the physical inventory. Quote generation checks pricing independently.
 
+PS-055 adds venue-local date queries at `GET /api/v1/venues/{venueId}/availability` and at the court slot route. The venue route accepts optional court and sport filters. Both use one repeatable-read snapshot, keep only future active slots that still match the calendar and grid, and exclude cells overlapping closures, active holds, bookings or maintenance. Each result includes elapsed duration, `AVAILABLE` status and indicative INR paise, or null when pricing is unavailable. With no sport filter, the price is the lowest configured rate among eligible sports. The results remain advisory.
+
+V19 creates the Booking-owned physical claim table and the overlap constraint. The read adapter ignores expired holds and released claims. Booking commands that create, confirm or release claims remain subsequent work. Availability responses and tests use persisted claims directly.
+
 ## Schedules, closures, and atomic writes
 
 | Command | Boundary and failure outcome |

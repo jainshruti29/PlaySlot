@@ -38,6 +38,17 @@ class PostgresSlotProjection implements SlotProjection {
     }
 
     @Override
+    public List<StoredSlot> active(UUID courtId, Instant from, Instant to) {
+        return jdbc.query("""
+            SELECT id, starts_at, ends_at FROM availability.slots
+            WHERE court_id = ? AND status = 'ACTIVE' AND starts_at >= ? AND ends_at <= ?
+            ORDER BY starts_at, id
+            """, (row, index) -> new StoredSlot(row.getObject(1, UUID.class),
+                new Interval(row.getObject(2, OffsetDateTime.class).toInstant(),
+                    row.getObject(3, OffsetDateTime.class).toInstant())), courtId, utc(from), utc(to));
+    }
+
+    @Override
     public Result reconcile(UUID courtId, LocalDate date, Interval day, List<Interval> desired, Instant now) {
         var protectedIntervals = jdbc.query("""
             SELECT starts_at, ends_at FROM availability.slots

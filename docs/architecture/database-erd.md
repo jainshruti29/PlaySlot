@@ -244,7 +244,7 @@ The booking-to-claim line models one claim for each booking and an optional book
 | `booking.bookings` | `id uuid`, `court_id uuid`, `sport_id uuid`, `customer_user_id uuid nullable`, `created_by uuid`, `quote_id uuid nullable`, `channel text`, `status text`, `hold_expires_at timestamptz nullable`, `total_paise bigint`, `cancellation_policy_snapshot jsonb`, `cancelled_at timestamptz nullable`, `cancelled_by uuid nullable`, `cancellation_reason text nullable` | PK `id`, UQ `(id, court_id)`, UQ `quote_id`. FKs to court sports, users, and `(quote_id, court_id)` to quote. Verify customer, sport, selection, amount, and quote expiry in the hold transaction. `CUSTOMER` requires a customer, quote, and future-at-creation hold expiry. `WALK_IN` omits quote and expiry. Status in `PENDING_PAYMENT, CONFIRMED, EXPIRED, CANCELLED, COMPLETED`. Pending and expired states are customer-only. Require cancellation timestamp, actor, and reason together only in `CANCELLED`. Snapshot historical terms as a versioned JSON object. |
 | `booking.booking_slots` | `booking_id uuid`, `slot_id uuid`, `court_id uuid` | Append-only. PK `(booking_id, slot_id)`. Composite FKs `(booking_id, court_id)` and `(slot_id, court_id)` prevent cross-court attachment. Sort joined slots by start time. The transaction verifies they are consecutive, eligible for the selected sport, and cover the claim interval. |
 | `booking.court_gates` | `court_id uuid`, `accepts_claims boolean` | PK and FK court. Create with the court and close with retirement. Acquire `FOR UPDATE` before any inventory-affecting write. |
-| `booking.court_claims` | `id uuid`, `court_id uuid`, `booking_id uuid nullable`, `kind text`, `starts_at timestamptz`, `ends_at timestamptz`, `occupied_during tstzrange GENERATED ALWAYS AS (tstzrange(starts_at, ends_at, '[)')) STORED`, `created_by uuid`, `released_at timestamptz nullable` | PK `id`. FK court gate. UQ `booking_id` and composite FK `(booking_id, court_id)` to bookings. FK actor. `BOOKING` requires `booking_id`; `MAINTENANCE` requires null. Require finite increasing times. `released_at`, when set, is at or after creation. One booking claim covers the full consecutive selection. The partial exclusion constraint applies to every active booking, walk-in, and maintenance interval. |
+| `booking.court_claims` | V19 implements `id uuid`, `court_id uuid`, `kind varchar`, `starts_at timestamptz`, `ends_at timestamptz`, `hold_expires_at timestamptz nullable`, and `released_at timestamptz nullable`. Booking and actor references are planned with booking writes. | PK `id`, FK court gate. Intervals are finite and increasing. Claim kinds are `HELD`, `BOOKED`, and `MAINTENANCE`. Held claims require an expiry. The GiST exclusion constraint compares half-open intervals of unreleased claims. Availability ignores expired holds, while writers must release their claims before reusing an interval. |
 
 History and associations are normalized by owner. The copied `court_id` in association rows provides composite FK enforcement. The generated range and recorded booking amount preserve, respectively, an indexed representation and the agreed commercial snapshot. Booking start and end times are read from its claim.
 
@@ -262,14 +262,14 @@ Reusable coordination tables live in each owning module when needed. The request
 
 ## Inventory constraint and transaction boundaries
 
-Enable `postgis` and `btree_gist` before creating dependent types or GiST indexes. Use the following constraint on the generated column above. Equality uses the UUID operator class from `btree_gist`. Range overlap uses `tstzrange &&`. The predicate depends on stored state. [PostgreSQL range constraints](https://www.postgresql.org/docs/17/rangetypes.html#RANGETYPES-CONSTRAINT) · [btree_gist](https://www.postgresql.org/docs/17/btree-gist.html)
+Enable `postgis` and `btree_gist` before creating dependent types or GiST indexes. V19 enforces the following constraint. Equality uses the UUID operator class from `btree_gist`. Range overlap uses `tstzrange &&`. The predicate depends on stored state. [PostgreSQL range constraints](https://www.postgresql.org/docs/17/rangetypes.html#RANGETYPES-CONSTRAINT) · [btree_gist](https://www.postgresql.org/docs/17/btree-gist.html)
 
 ```sql
 ALTER TABLE booking.court_claims
     ADD CONSTRAINT court_claims_no_active_overlap
     EXCLUDE USING gist (
         court_id WITH =,
-        occupied_during WITH &&
+        tstzrange(starts_at, ends_at, '[)') WITH &&
     ) WHERE (released_at IS NULL);
 ```
 

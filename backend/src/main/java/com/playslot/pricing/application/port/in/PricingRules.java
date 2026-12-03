@@ -3,6 +3,7 @@ package com.playslot.pricing.application.port.in;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -47,4 +48,7 @@ public interface PricingRules {
 
     /** Prices an already scoped, ordered inventory selection in INR paise. */
     Optional<Selection> price(UUID courtId, UUID sportId, List<Cell> cells);
+
+    /** Prices eligible cells individually. Cells without a matching rate are omitted. */
+    Map<Cell, Line> priceCells(UUID courtId, UUID sportId, List<Cell> cells);
 }

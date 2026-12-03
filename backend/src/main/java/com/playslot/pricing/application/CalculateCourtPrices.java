@@ -5,9 +5,10 @@ import java.time.Duration;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
-import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
+import java.util.HashMap;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -80,31 +81,45 @@ class CalculateCourtPrices implements PricingRules {
     @Transactional(readOnly = true)
     public Optional<Selection> price(UUID courtId, UUID sportId, List<Cell> cells) {
         validateSelection(cells);
-        var court = calendar.generationCourt(courtId);
-        if (court.isEmpty() || !court.get().eligible() || !supportsSport(court.get().venueId(), courtId, sportId)) {
+        var priced = priceCells(courtId, sportId, cells);
+        if (priced.size() != cells.size()) {
             return Optional.empty();
         }
-        var zone = ZoneId.of(court.get().timeZone());
-        var dates = cells.stream().map(cell -> cell.startsAt().atZone(zone).toLocalDate()).sorted().toList();
-        var revisions = store.effective(courtId, sportId, dates.getFirst(), dates.getLast());
-        var lines = new ArrayList<Line>(cells.size());
+        var lines = cells.stream().map(priced::get).toList();
         long total = 0;
-        for (var cell : cells) {
-            ZonedDateTime local = cell.startsAt().atZone(zone);
-            var revision = revisions.stream().filter(candidate -> !candidate.effectiveFrom().isAfter(local.toLocalDate()))
-                .findFirst();
-            if (revision.isEmpty() || !Duration.ofMinutes(revision.get().rates().durationMinutes())
-                .equals(Duration.between(cell.startsAt(), cell.endsAt()))) {
-                return Optional.empty();
-            }
-            var line = priceCell(cell, revision.get(), local);
+        for (var line : lines) {
             total = Math.addExact(total, line.amountPaise());
             if (total > MAX_PAISE) {
                 throw new Rejected(Failure.PRICE_LIMIT, "The total exceeds the supported price range.");
             }
-            lines.add(line);
         }
         return Optional.of(new Selection(lines, total));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Map<Cell, Line> priceCells(UUID courtId, UUID sportId, List<Cell> cells) {
+        if (cells.isEmpty()) {
+            return Map.of();
+        }
+        var court = calendar.generationCourt(courtId);
+        if (court.isEmpty() || !court.get().eligible() || !supportsSport(court.get().venueId(), courtId, sportId)) {
+            return Map.of();
+        }
+        var zone = ZoneId.of(court.get().timeZone());
+        var dates = cells.stream().map(cell -> cell.startsAt().atZone(zone).toLocalDate()).sorted().toList();
+        var revisions = store.effective(courtId, sportId, dates.getFirst(), dates.getLast());
+        var lines = new HashMap<Cell, Line>();
+        for (var cell : cells) {
+            ZonedDateTime local = cell.startsAt().atZone(zone);
+            var revision = revisions.stream().filter(candidate -> !candidate.effectiveFrom().isAfter(local.toLocalDate()))
+                .findFirst();
+            if (revision.isPresent() && Duration.ofMinutes(revision.get().rates().durationMinutes())
+                .equals(Duration.between(cell.startsAt(), cell.endsAt()))) {
+                lines.put(cell, priceCell(cell, revision.get(), local));
+            }
+        }
+        return Map.copyOf(lines);
     }
 
     private boolean supportsSport(UUID venueId, UUID courtId, UUID sportId) {

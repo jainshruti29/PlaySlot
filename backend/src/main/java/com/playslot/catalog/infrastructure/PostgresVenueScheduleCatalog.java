@@ -46,6 +46,32 @@ class PostgresVenueScheduleCatalog implements VenueScheduleCatalog {
     }
 
     @Override
+    public Optional<PublicVenue> publicVenue(UUID venueId, UUID courtId) {
+        return jdbc.query("""
+            SELECT v.id, v.time_zone FROM catalog.venues v
+            WHERE v.publication_state = 'PUBLISHED' AND v.approval_state = 'APPROVED'
+              AND (CAST(? AS uuid) IS NULL OR v.id = ?)
+              AND (CAST(? AS uuid) IS NULL OR EXISTS (
+                  SELECT 1 FROM catalog.courts c WHERE c.id = ? AND c.venue_id = v.id
+              ))
+            """, (row, index) -> new PublicVenue(row.getObject(1, UUID.class), row.getString(2)),
+            venueId, venueId, courtId, courtId).stream().findFirst();
+    }
+
+    @Override
+    public List<PublicCourt> publicCourts(UUID venueId, UUID courtId) {
+        return jdbc.query("""
+            SELECT c.id, array_agg(s.id ORDER BY s.id) AS sports
+            FROM catalog.courts c
+            JOIN catalog.court_sports cs ON cs.court_id = c.id AND cs.enabled
+            JOIN catalog.sports s ON s.id = cs.sport_id AND s.enabled
+            WHERE c.venue_id = ? AND c.status = 'ACTIVE' AND (CAST(? AS uuid) IS NULL OR c.id = ?)
+            GROUP BY c.id ORDER BY c.id
+            """, (row, index) -> new PublicCourt(row.getObject(1, UUID.class),
+                List.of((UUID[]) row.getArray(2).getArray())), venueId, courtId, courtId);
+    }
+
+    @Override
     public long addSchedule(UUID venue, LocalDate effectiveFrom, String zone, List<Window> windows) {
         UUID schedule = UUID.randomUUID();
         var revisions = jdbc.queryForList("""

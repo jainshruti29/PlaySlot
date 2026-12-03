@@ -1187,7 +1187,7 @@ class FlywayMigrationIT {
         assertThat(jdbc.queryForList("""
             SELECT version FROM flyway.flyway_schema_history
             WHERE success AND version IS NOT NULL ORDER BY installed_rank
-            """, String.class)).startsWith("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18");
+            """, String.class)).startsWith("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19");
         assertThat(jdbc.queryForList("""
             SELECT extname FROM pg_extension WHERE extname IN ('postgis', 'btree_gist')
             """, String.class)).containsExactlyInAnyOrder("postgis", "btree_gist");
@@ -1804,6 +1804,89 @@ class FlywayMigrationIT {
 
     private static PricingRules.Cell priceCell(Instant startsAt, int minutes) {
         return new PricingRules.Cell(startsAt, startsAt.plusSeconds(minutes * 60L));
+    }
+
+    @Test
+    void publicAvailabilityOmitsBlockedInventoryAndPricesRemainingCells() throws Exception {
+        ZoneId zone = ZoneId.of("Asia/Kolkata");
+        LocalDate today = LocalDate.now(zone);
+        LocalDate date = today.plusDays(2);
+        UUID venue = UUID.randomUUID();
+        UUID hiddenVenue = UUID.randomUUID();
+        UUID tennis = jdbc.queryForObject("SELECT id FROM catalog.sports WHERE code = 'tennis'", UUID.class);
+        UUID court = addSearchVenue(venue, 73, "PUBLISHED", "ACTIVE", tennis, true);
+        UUID hiddenCourt = addSearchVenue(hiddenVenue, 73, "DRAFT", "ACTIVE", tennis, true);
+        jdbc.update("UPDATE catalog.venues SET time_zone = 'Asia/Kolkata' WHERE id = ?", venue);
+        jdbc.update("INSERT INTO booking.court_inventory_gates (court_id, created_at) VALUES (?, now())", court);
+        UUID schedule = UUID.randomUUID();
+        jdbc.update("""
+            INSERT INTO catalog.venue_schedules (id, venue_id, revision, effective_from, time_zone)
+            VALUES (?, ?, 1, ?, 'Asia/Kolkata')
+            """, schedule, venue, today);
+        jdbc.update("""
+            INSERT INTO catalog.schedule_windows (schedule_id, iso_weekday, opens_minute, closes_minute)
+            VALUES (?, ?, 540, 840)
+            """, schedule, date.getDayOfWeek().getValue());
+        jdbc.update("""
+            INSERT INTO availability.court_slot_grids (court_id, effective_from, duration_minutes) VALUES (?, ?, 30)
+            """, court, today);
+        assertThat(generator.generate(court, date).activated()).isEqualTo(10);
+        jdbc.update("""
+            INSERT INTO pricing.court_rate_revisions (id, court_id, sport_id, effective_from, duration_minutes, base_paise)
+            VALUES (?, ?, ?, ?, 30, 5000)
+            """, UUID.randomUUID(), court, tennis, today);
+        var morning = date.atTime(9, 0).atZone(zone).toInstant();
+        addAvailabilityClaim(court, "HELD", morning, "now() + interval '1 hour'", "null");
+        addAvailabilityClaim(court, "BOOKED", morning.plusSeconds(1800), "null", "null");
+        addAvailabilityClaim(court, "MAINTENANCE", morning.plusSeconds(3600), "null", "null");
+        addAvailabilityClaim(court, "HELD", morning.plusSeconds(9000), "now() - interval '1 hour'", "null");
+        addAvailabilityClaim(court, "BOOKED", morning.plusSeconds(10800), "null", "now()");
+        jdbc.update("""
+            INSERT INTO catalog.venue_closures (id, venue_id, court_id, starts_at, ends_at, reason)
+            VALUES (?, ?, NULL, CAST(? AS timestamptz), CAST(? AS timestamptz), 'Venue fixture'),
+                   (?, ?, ?, CAST(? AS timestamptz), CAST(? AS timestamptz), 'Court fixture')
+            """, UUID.randomUUID(), venue, morning.plusSeconds(5500).toString(), morning.plusSeconds(5550).toString(),
+            UUID.randomUUID(), venue, court, morning.plusSeconds(7300).toString(), morning.plusSeconds(7350).toString());
+        jdbc.update("INSERT INTO catalog.venue_date_exceptions (venue_id, local_date, closed) VALUES (?, ?, false)", venue, date);
+        jdbc.update("""
+            INSERT INTO catalog.venue_exception_windows (venue_id, local_date, opens_minute, closes_minute)
+            VALUES (?, ?, 540, 780)
+            """, venue, date);
+
+        try (var client = HttpClient.newHttpClient()) {
+            String venuePath = "/api/v1/venues/" + venue + "/availability?date=" + date;
+            var response = call(client, "GET", venuePath + "&sportId=" + tennis, null);
+            assertThat(response.statusCode()).isEqualTo(200);
+            assertThat(response.headers().firstValue("Cache-Control")).contains("no-store");
+            List<String> starts = JsonPath.read(response.body(), "$.courts[0].slots[*].startsAt");
+            assertThat(starts).containsExactly(morning.plusSeconds(9000).toString(),
+                morning.plusSeconds(10800).toString(), morning.plusSeconds(12600).toString());
+            assertThat((Integer) JsonPath.read(response.body(), "$.courts[0].slots[0].pricePaise")).isEqualTo(5000);
+            assertThat((Integer) JsonPath.read(response.body(), "$.courts[0].slots[0].durationMinutes")).isEqualTo(30);
+            assertThat((String) JsonPath.read(response.body(), "$.courts[0].slots[0].status")).isEqualTo("AVAILABLE");
+            assertThat((Boolean) JsonPath.read(response.body(), "$.courts[0].slots[0].available")).isTrue();
+
+            String courtPath = "/api/v1/courts/" + court + "/slots";
+            var bounded = call(client, "GET", courtPath + "?from=" + morning.plusSeconds(9000)
+                + "&to=" + morning.plusSeconds(10800), null);
+            assertThat(bounded.statusCode()).isEqualTo(200);
+            assertThat((List<?>) JsonPath.read(bounded.body(), "$.slots")).hasSize(1);
+            var past = call(client, "GET", courtPath + "?date=" + today.minusDays(1), null);
+            assertThat(past.statusCode()).isEqualTo(200);
+            assertThat((List<?>) JsonPath.read(past.body(), "$.slots")).isEmpty();
+            assertThat(call(client, "GET", courtPath + "?from=" + morning + "&to=" + morning, null).statusCode())
+                .isEqualTo(422);
+            assertThat(call(client, "GET", venuePath + "&courtId=" + hiddenCourt, null).statusCode()).isEqualTo(404);
+            assertThat(call(client, "GET", "/api/v1/courts/" + hiddenCourt + "/slots?date=" + date, null).statusCode())
+                .isEqualTo(404);
+        }
+    }
+
+    private void addAvailabilityClaim(UUID court, String kind, Instant start, String expiry, String release) {
+        jdbc.update("""
+            INSERT INTO booking.court_claims (id, court_id, kind, starts_at, ends_at, hold_expires_at, released_at)
+            VALUES (?, ?, ?, CAST(? AS timestamptz), CAST(? AS timestamptz), %s, %s)
+            """.formatted(expiry, release), UUID.randomUUID(), court, kind, start.toString(), start.plusSeconds(1800).toString());
     }
 
     private UUID createSlotCourt(UUID venue) {
