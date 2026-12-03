@@ -300,7 +300,7 @@ sequenceDiagram
   end
 ```
 
-Generate stable session IDs for each court and interval, independent of sport, and apply changes idempotently by schedule version. One slot can advertise multiple sports on the same court. Build sessions from venue-local schedules and convert to UTC before storing and comparing intervals. Ambiguous and nonexistent local times need an explicit generation policy before enabling venues affected by clock changes. For reads, include only sessions contained within `[from,to)`, in time order, and report `asOf`. Cap the read horizon at 31 days in this draft. Maintenance requests authenticate the partner, then submit one interval to Booking. Booking adds the maintenance claim, event, and retry identity in one transaction. A conflict returns `409 SLOT_UNAVAILABLE`. Availability projects the result and never bypasses Booking's write guard.
+The [PS-051 slot inventory LLD](slot-inventory.md) proposes the configurable fixed-duration grid, DST rules, effective slot states, and pricing and transaction boundaries. It retains stable per-court slot IDs, advisory reads, the 31-day read window, and Booking's independent PostgreSQL overlap enforcement.
 
 ## Bookings
 
