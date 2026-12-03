@@ -39,6 +39,7 @@ import com.playslot.identity.infrastructure.persistence.UserRoleRepository;
 import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -1174,7 +1175,7 @@ class FlywayMigrationIT {
         assertThat(jdbc.queryForList("""
             SELECT version FROM flyway.flyway_schema_history
             WHERE success AND version IS NOT NULL ORDER BY installed_rank
-            """, String.class)).startsWith("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15");
+            """, String.class)).startsWith("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16");
         assertThat(jdbc.queryForList("""
             SELECT extname FROM pg_extension WHERE extname IN ('postgis', 'btree_gist')
             """, String.class)).containsExactlyInAnyOrder("postgis", "btree_gist");
@@ -1575,6 +1576,80 @@ class FlywayMigrationIT {
         assertThat(jdbc.update(insert, scheduleId, 60, 120)).isEqualTo(1);
         assertThat(jdbc.update(insert, scheduleId, 120, 180)).isEqualTo(1);
         rejectedWith("23P01", () -> jdbc.update(insert, scheduleId, 119, 121));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "2030-01-01T10:00:00Z, 2030-01-01T10:00:00Z",
+        "2030-01-01T11:00:00Z, 2030-01-01T10:00:00Z",
+        "-infinity, 2030-01-01T10:00:00Z",
+        "2030-01-01T10:00:00Z, infinity"
+    })
+    @Transactional
+    void rejectsEmptyReversedAndInfiniteSlotIntervals(String start, String end) {
+        UUID court = createSlotCourt(createVenue());
+        rejectedWith("23514", () -> insertSlot(court, start, end, null));
+    }
+
+    @Test
+    @Transactional
+    void acceptsAdjacentAndDifferentCourtSlotsButRejectsSameCourtOverlap() {
+        UUID venue = createVenue();
+        UUID court = createSlotCourt(venue);
+        UUID anotherCourt = createSlotCourt(venue);
+        insertSlot(court, "2030-01-01T10:00:00Z", "2030-01-01T11:00:00Z", 60_000L);
+        insertSlot(court, "2030-01-01T11:00:00Z", "2030-01-01T12:00:00Z", null);
+        insertSlot(anotherCourt, "2030-01-01T10:30:00Z", "2030-01-01T11:30:00Z", 0L);
+        rejectedWith("23P01", () ->
+            insertSlot(court, "2030-01-01T10:30:00Z", "2030-01-01T11:30:00Z", 30_000L));
+    }
+
+    @Test
+    @Transactional
+    void retainsWithdrawnSlotHistoryWithoutAllowingConflictingReactivation() {
+        UUID court = createSlotCourt(createVenue());
+        UUID old = insertSlot(court, "2030-01-01T10:00:00Z", "2030-01-01T11:00:00Z", null);
+        assertThat(jdbc.update("""
+            UPDATE availability.slots SET status = 'WITHDRAWN', withdrawn_at = now() WHERE id = ?
+            """, old)).isEqualTo(1);
+        insertSlot(court, "2030-01-01T10:00:00Z", "2030-01-01T10:30:00Z", 9007199254740991L);
+        rejectedWith("23P01", () -> jdbc.update("""
+            UPDATE availability.slots SET status = 'ACTIVE', withdrawn_at = NULL WHERE id = ?
+            """, old));
+    }
+
+    @ParameterizedTest
+    @ValueSource(longs = {-1, 9007199254740992L})
+    @Transactional
+    void rejectsPriceOutsideSupportedPaiseRange(long price) {
+        UUID court = createSlotCourt(createVenue());
+        rejectedWith("23514", () ->
+            insertSlot(court, "2030-01-01T10:00:00Z", "2030-01-01T11:00:00Z", price));
+    }
+
+    @Test
+    @Transactional
+    void rejectsSlotWithoutPhysicalCourt() {
+        rejectedWith("23503", () ->
+            insertSlot(UUID.randomUUID(), "2030-01-01T10:00:00Z", "2030-01-01T11:00:00Z", null));
+    }
+
+    private UUID createSlotCourt(UUID venue) {
+        UUID court = UUID.randomUUID();
+        jdbc.update("""
+            INSERT INTO catalog.courts (id, venue_id, name, status, created_at, updated_at)
+            VALUES (?, ?, 'Slot Test Court', 'ACTIVE', now(), now())
+            """, court, venue);
+        return court;
+    }
+
+    private UUID insertSlot(UUID court, String start, String end, Long price) {
+        UUID slot = UUID.randomUUID();
+        assertThat(jdbc.update("""
+            INSERT INTO availability.slots (id, court_id, starts_at, ends_at, price_paise)
+            VALUES (?, ?, CAST(? AS timestamptz), CAST(? AS timestamptz), ?)
+            """, slot, court, start, end, price)).isEqualTo(1);
+        return slot;
     }
 
     private RefreshSessionEntity createSession(UUID userId) {

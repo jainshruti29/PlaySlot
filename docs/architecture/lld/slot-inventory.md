@@ -92,6 +92,8 @@ sequenceDiagram
 
 Extend the [database ERD](../database-erd.md) during implementation. Add an Availability-owned grid revision keyed by `(court_id, effective_local_date)` with a duration check. Track the generated source stamp per court and local date, including a version that changes when an exception is replaced. Keep the slot identity uniqueness and composite slot/court foreign keys in the ERD. Use a court/start index for bounded ordered slot reads and the active-claim GiST index for overlap queries. A missing or stale source stamp queues regeneration. Booking's write must validate against current source inputs even if the availability projection still shows the old grid.
 
+PS-052 creates the slot table and its PostgreSQL constraints in Flyway V16. The active slot exclusion constraint prevents overlapping UTC intervals on the same court. Withdrawn rows remain as history and can overlap active replacement intervals with different bounds. Regeneration reuses an existing row for identical bounds. Slot prices are nullable indicative amounts in paise. Grid and calendar source stamps are introduced with generation. V16 creates and indexes a new empty table, so there is no slot data backfill.
+
 ## Pricing rules
 
 - One immutable, effective-dated rule revision defines INR paise **per slot** for a court and sport. Base rate is required for quoting. Optional weekday/time overrides use venue-local minutes, matched against the slot's local **start**, including repeated wall-clock times. An override wins over the base rate. Reject overlapping override windows in the same revision. An amount applies to the entire fixed cell with no proration. A grid duration change requires a matching rate revision before new cells on that grid can be quoted.
