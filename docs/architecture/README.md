@@ -172,7 +172,7 @@ For the class and interaction design and draft HTTP contracts, see [PS-014 low-l
 | [0002 — PostgreSQL court inventory](adr/0002-postgresql-court-inventory.md) | Accepted baseline | Authoritative inventory and transaction invariants |
 | [0003 — Payment reconciliation and transactional outbox](adr/0003-payment-reconciliation-and-outbox.md) | Accepted baseline | Verified outcomes, durable retries, and asynchronous handoffs |
 | [0004 — AWS deployment topology](adr/0004-aws-deployment-topology.md) | Proposed | Production network, rollout, and managed services |
-| [0005 — Fixed-duration slot grid](adr/0005-fixed-duration-slot-grid.md) | Proposed | Court-level grid, UTC identity, and venue-local effective dates |
+| [0005 — Fixed-duration slot grid](adr/0005-fixed-duration-slot-grid.md) | Accepted | Court-level grid, UTC identity, and venue-local effective dates |
 
 ## Documentation review
 

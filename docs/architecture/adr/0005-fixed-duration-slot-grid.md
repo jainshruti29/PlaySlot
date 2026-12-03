@@ -1,6 +1,6 @@
 # ADR 0005 — Fixed-duration slot grid
 
-**Status** Proposed
+**Status** Accepted
 **Date** 2026-12-03
 
 ## Context
@@ -15,7 +15,7 @@ Customers, venue operators, and maintenance share a physical court. The MVP need
 
 ## Decision
 
-Use one court-level grid anchored at the start of each venue-local day, with fixed elapsed minutes per cell and UTC identity. Start with 15, 30 and 60 minute options, defaulting to 60 minutes pending approval. Allow consecutive eligible cells in one claim. Keep the independent PostgreSQL interval invariant in [ADR 0002](0002-postgresql-court-inventory.md).
+Use one court-level grid anchored at the start of each venue-local day, with fixed elapsed minutes per cell and UTC identity. Start with 15, 30 and 60 minute options, defaulting to 60 minutes. Allow consecutive eligible cells in one claim. Keep the independent PostgreSQL interval invariant in [ADR 0002](0002-postgresql-court-inventory.md).
 
 ## Consequences
 
@@ -23,4 +23,4 @@ Partners can change duration on a future local date. A grid cell must fit entire
 
 ## Verification
 
-Review the [slot inventory LLD](../lld/slot-inventory.md) for daylight-saving transitions, effective-date edits, concurrent hold and maintenance contention, and partial-hour boundaries before accepting the decision.
+Use the [slot inventory LLD](../lld/slot-inventory.md) to verify daylight-saving transitions, effective-date edits, concurrent hold and maintenance contention, and partial-hour boundaries during implementation.

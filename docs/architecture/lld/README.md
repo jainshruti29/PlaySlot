@@ -300,7 +300,7 @@ sequenceDiagram
   end
 ```
 
-The [PS-051 slot inventory LLD](slot-inventory.md) proposes the configurable fixed-duration grid, DST rules, effective slot states, and pricing and transaction boundaries. It retains stable per-court slot IDs, advisory reads, the 31-day read window, and Booking's independent PostgreSQL overlap enforcement.
+The [PS-051 slot inventory LLD](slot-inventory.md) defines the configurable fixed-duration grid, DST rules, effective slot states, and pricing and transaction boundaries. It retains stable per-court slot IDs, advisory reads, the 31-day read window, and Booking's independent PostgreSQL overlap enforcement.
 
 ## Bookings
 

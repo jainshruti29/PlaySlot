@@ -1,6 +1,6 @@
 # PS-051 — Slot inventory low-level design
 
-**Status** Proposed for approval. [ADR 0005](../adr/0005-fixed-duration-slot-grid.md) records the MVP grid decision. [ADR 0002](../adr/0002-postgresql-court-inventory.md) remains the authority for write concurrency. This design extends the [venue calendar](venue.md) and [slot and booking contracts](README.md).
+**Status** Approved. [ADR 0005](../adr/0005-fixed-duration-slot-grid.md) records the MVP grid decision. [ADR 0002](../adr/0002-postgresql-court-inventory.md) remains the authority for write concurrency. This design extends the [venue calendar](venue.md) and [slot and booking contracts](README.md).
 
 ## Ownership and contracts
 
@@ -28,7 +28,7 @@ flowchart LR
 
 ## MVP grid and generation
 
-- Configure one duration per physical court and effective venue-local date. The proposed initial duration is **60 minutes**, with **15, 30, or 60** minute choices. Apply changes from a future local date. Assign a monotonically increasing grid revision. Sports on the same court share that grid.
+- Configure one duration per physical court and effective venue-local date. The initial duration is **60 minutes**, with **15, 30, or 60** minute choices. Apply changes from a future local date. Assign a monotonically increasing grid revision. Sports on the same court share that grid.
 - For local date `D`, use the first valid instant of `D` and the first valid instant of `D + 1` in the venue's IANA timezone. Anchor the grid at the first instant of the day and advance by the configured number of **elapsed UTC minutes**. Drop a trailing fragment shorter than one slot. A skipped civil date yields zero slots. A slot may end exactly at the next local day boundary. Consecutive slots can span midnight if their UTC boundaries touch.
 - Read the latest Catalog weekly revision effective on `D`. Apply the date exception in place of the entire day's weekly windows, including overnight spillover. Build the union of eligible UTC segments by partitioning the day at timezone transitions and at every valid instant for an opening or closing wall-clock boundary. For each segment, project its start to local minutes and apply the half-open opening predicate. Merge adjacent open segments. Emit only full grid cells contained in the resulting union.
 - This conversion produces distinct UTC slots for repeated wall times and no slots for nonexistent local times. For example, an always-open 60-minute court yields 23 slots on a typical spring-forward day and 25 on a fall-back day. During a 30-minute offset transition, labels can shift by 30 minutes relative to the local clock. Show the UTC offset with repeated local labels. A window from 09:10 to 11:20 on an ordinary 30-minute grid yields slots starting at 09:30, 10:00, and 10:30.
@@ -95,10 +95,10 @@ Extend the [database ERD](../database-erd.md) during implementation. Add an Avai
 ## Pricing rules
 
 - One immutable, effective-dated rule revision defines INR paise **per slot** for a court and sport. Base rate is required for quoting. Optional weekday/time overrides use venue-local minutes, matched against the slot's local **start**, including repeated wall-clock times. An override wins over the base rate. Reject overlapping override windows in the same revision. An amount applies to the entire fixed cell with no proration. A grid duration change requires a matching rate revision before new cells on that grid can be quoted.
-- Persist integer paise in the price rule, quote line, and quote total. Preserve the ERD's safe-integer upper bound and use checked addition. The MVP proposal requires a positive total for online checkout. No active rule produces a null indicative price. A price update applies to new quotes according to the local appointment date and leaves already-issued, unexpired quotes unchanged if their inventory selection is still valid.
+- Persist integer paise in the price rule, quote line, and quote total. Preserve the ERD's safe-integer upper bound and use checked addition. MVP online checkout requires a positive total. No active rule produces a null indicative price. A price update applies to new quotes according to the local appointment date and leaves already-issued, unexpired quotes unchanged if their inventory selection is still valid.
 - Reuse the same rule evaluation for indicative pricing and quote price before customer adjustments. Search's existing projection advertises a public 60-minute price only when consecutive eligible slots on the same court and sport cover the full elapsed hour. For a 15- or 30-minute grid, sum those cells. Missing, stale, or noncontiguous cells produce no indicative offer. Search stays advisory.
 
-## Verification before approval and implementation
+## Implementation verification
 
 | Scenario | Expected result |
 | --- | --- |
@@ -111,4 +111,4 @@ Extend the [database ERD](../database-erd.md) during implementation. Add an Avai
 | Expiry versus confirmation and duplicate retries | Only one lifecycle outcome commits. Exact deadline is expired. Late capture is reconciled. |
 | Rule boundary, missing price, quote expiry and rate change | Correct integer price, explicit unpriced result, and no silent repricing of a valid quote. |
 
-Review the proposed duration choices and default, the elapsed-time DST grid, positive-total online checkout, and closure conflict behavior before marking PS-051 approved. The five-minute hold remains a separate proposed product default from ADR 0002.
+The five-minute hold remains a separate proposed product default from ADR 0002.
