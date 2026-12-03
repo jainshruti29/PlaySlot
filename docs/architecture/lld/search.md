@@ -12,6 +12,15 @@ Flyway V14 creates `search.indicative_offers` for public base prices in paise fo
 
 ## Search API
 
+The customer home page uses the anonymous discovery endpoints below. These provide the first 20 nearest eligible venues while the broader search API described in this design remains planned.
+
+| Endpoint | Behavior |
+|---|---|
+| `GET /api/v1/discovery/sports` | Lists IDs and names for enabled sports. |
+| `GET /api/v1/discovery/venues` | Accepts required `latitude` and `longitude`, optional `radiusMeters` (default 10,000), and optional `sportId`. Returns `items` with venue IDs, names, distances, and nullable indicative prices, plus `hasMore` when a narrower search may help. Responses use `Cache-Control: no-store`. |
+
+Customers can select one of the home page's supported city centers and search without enabling browser geolocation. The browser requests device coordinates only when the customer chooses **Use my location**. The venue partner overview is at `/workspace`.
+
 `GET /api/v1/search/venues` is anonymous and returns at most one item per venue. The server applies visibility and every supplied filter before sorting and pagination.
 
 | Parameter | Semantics |

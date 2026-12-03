@@ -4,15 +4,20 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.util.List;
+import java.util.UUID;
 
 import com.jayway.jsonpath.JsonPath;
+import com.playslot.catalog.application.port.in.SportsCatalog.Sport;
 import com.playslot.search.application.port.in.LocationProvider;
+import com.playslot.search.application.port.in.NearbyVenues;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.when;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
     "server.address=127.0.0.1",
@@ -22,7 +27,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class PlaySlotApplicationTest {
 
     @org.springframework.test.context.bean.override.mockito.MockitoBean
-    private com.playslot.search.application.port.in.NearbyVenues nearbyVenues;
+    private NearbyVenues nearbyVenues;
 
     @org.springframework.test.context.bean.override.mockito.MockitoBean
     private com.playslot.catalog.application.port.in.VenueScheduleCatalog venueScheduleCatalog;
@@ -73,6 +78,34 @@ class PlaySlotApplicationTest {
         assertThat(locations.mapLink(place.coordinates()).toString())
             .isEqualTo("https://www.openstreetmap.org/?mlat=12.9716&mlon=77.5946#map=15/12.9716/77.5946");
         assertThat(locations.geocode(new LocationProvider.AddressQuery("Unknown place"))).isEmpty();
+    }
+
+    @Test
+    void servesAnonymousDiscoveryUsingCoordinatesAndEnabledSports() throws Exception {
+        var sportId = UUID.randomUUID();
+        when(sportStore.list()).thenReturn(List.of(new Sport(sportId, "tennis", "Tennis", true),
+            new Sport(UUID.randomUUID(), "cricket", "Cricket", false)));
+        when(nearbyVenues.find(new NearbyVenues.Query(12.9716, 77.5946, 5000, sportId, 20, null)))
+            .thenReturn(new NearbyVenues.Page(List.of(new NearbyVenues.Venue(UUID.randomUUID(), "Test Courts", 500)), null));
+        String origin = "http://127.0.0.1:" + port + "/api/v1/discovery/";
+        try (var client = HttpClient.newHttpClient()) {
+            var categories = client.send(HttpRequest.newBuilder(URI.create(origin + "sports")).build(),
+                HttpResponse.BodyHandlers.ofString());
+            assertThat(categories.statusCode()).isEqualTo(200);
+            List<String> names = JsonPath.read(categories.body(), "$[*].name");
+            assertThat(names).containsExactly("Tennis");
+
+            var response = client.send(HttpRequest.newBuilder(URI.create(origin
+                + "venues?latitude=12.9716&longitude=77.5946&radiusMeters=5000&sportId=" + sportId)).build(),
+                HttpResponse.BodyHandlers.ofString());
+            assertThat(response.statusCode()).isEqualTo(200);
+            assertThat(response.headers().firstValue("Cache-Control")).contains("no-store");
+            assertThat((String) JsonPath.read(response.body(), "$.items[0].name")).isEqualTo("Test Courts");
+
+            var invalid = client.send(HttpRequest.newBuilder(URI.create(origin + "venues?latitude=91&longitude=0")).build(),
+                HttpResponse.BodyHandlers.ofString());
+            assertThat(invalid.statusCode()).isEqualTo(400);
+        }
     }
 
     @Test

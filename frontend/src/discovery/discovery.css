@@ -1,0 +1,184 @@
+.discovery {
+  display: grid;
+  gap: 24px;
+}
+
+.discovery-hero {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  min-height: clamp(210px, 30vw, 335px);
+  align-items: end;
+  overflow: hidden;
+  border-radius: 24px;
+  background: #173327;
+  color: #fff;
+}
+
+.discovery-hero img,
+.discovery-hero::after {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.discovery-hero img {
+  object-fit: cover;
+}
+
+.discovery-hero::after {
+  background: linear-gradient(90deg, #10291eee 0%, #10291ebd 47%, #10291e28 100%);
+  content: '';
+}
+
+.discovery-hero-copy {
+  padding: clamp(24px, 5vw, 56px);
+}
+
+.discovery h1,
+.discovery h2,
+.discovery h3 {
+  margin: 0;
+  line-height: 1.14;
+}
+
+.discovery h1 {
+  max-width: 15ch;
+  font-size: clamp(2rem, 6vw, 4rem);
+  letter-spacing: -0.065em;
+}
+
+.discovery-hero p {
+  margin: 10px 0 0;
+  font-size: clamp(1rem, 2vw, 1.18rem);
+}
+
+.discovery-form,
+.discovery-venues article {
+  padding: clamp(16px, 3vw, 26px);
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  background: #fff;
+}
+
+.discovery-controls {
+  display: grid;
+  grid-template-columns: minmax(130px, 1fr) auto minmax(130px, 0.7fr) auto;
+  align-items: end;
+  gap: 12px;
+}
+
+.discovery-field {
+  display: grid;
+  gap: 6px;
+}
+
+.discovery-field label,
+.discovery legend {
+  font-weight: 750;
+}
+
+.discovery-field select {
+  width: 100%;
+  min-height: 44px;
+  padding: 0 10px;
+  border: 1px solid #788a7d;
+  border-radius: 8px;
+  background: #fff;
+  color: var(--ink);
+  font: inherit;
+}
+
+.discovery-form button {
+  min-height: 44px;
+}
+
+.discovery :is(button, select):focus-visible {
+  outline: 3px solid #467255;
+  outline-offset: 2px;
+}
+
+.discovery fieldset {
+  min-width: 0;
+  margin: 20px 0 0;
+  padding: 0;
+  border: 0;
+}
+
+.discovery-sports {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.discovery-sports button {
+  border: 1px solid #bcc8bd;
+  border-radius: 999px;
+  padding-inline: 14px;
+}
+
+.discovery-sports button[aria-pressed='true'] {
+  border-color: #315540;
+  background: #315540;
+  color: #fff;
+}
+
+.discovery-message,
+.discovery-results > p {
+  color: var(--muted);
+}
+
+.discovery-venues {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
+  gap: 14px;
+  padding: 0;
+  list-style: none;
+}
+
+.discovery-venues article {
+  height: 100%;
+}
+
+.discovery-venue-icon {
+  display: inline-grid;
+  width: 40px;
+  height: 40px;
+  margin-bottom: 14px;
+  place-items: center;
+  border-radius: 12px;
+  background: #e7f0e3;
+  color: #315540;
+}
+
+.discovery-venues h3 {
+  overflow-wrap: anywhere;
+}
+
+.discovery-venues p {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin: 10px 0 0;
+  color: var(--muted);
+}
+
+.discovery-venues .discovery-price {
+  color: var(--green);
+  font-weight: 750;
+}
+
+@media (max-width: 1080px) {
+  .discovery-controls {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 520px) {
+  .discovery-controls {
+    grid-template-columns: 1fr;
+  }
+}

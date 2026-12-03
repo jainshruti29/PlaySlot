@@ -20,6 +20,7 @@ import { Link, NavLink, Navigate, Outlet, Route, Routes, useLocation } from 'rea
 import BackendStatus from './BackendStatus';
 import AuthPage from '../auth/AuthPage';
 import { session, useSession } from '../auth/session';
+import DiscoveryPage from '../discovery/DiscoveryPage';
 
 const VenueDashboard = lazy(() => import('../venue/VenueDashboard'));
 
@@ -47,7 +48,11 @@ const sections = [
   },
 ];
 
-const navigation = [{ path: '/', label: 'Overview', icon: GridViewRounded }, ...sections];
+const navigation = [
+  { path: '/', label: 'Discover', icon: LocationOnOutlined },
+  { path: '/workspace', label: 'Overview', icon: GridViewRounded },
+  ...sections,
+];
 
 const accountPages = new Map([
   ['/account', 'Account'],
@@ -254,12 +259,13 @@ export default function App() {
 
         <main className="main-content" id="main-content" tabIndex={-1}>
           <Routes>
-            <Route index element={<Overview />} />
+            <Route index element={<DiscoveryPage />} />
             <Route path="/login" element={<AuthPage key="login" mode="login" />} />
             <Route path="/register" element={<AuthPage key="register" mode="register" />} />
             <Route path="/recover" element={<AuthPage key="recover" mode="recover" />} />
             <Route path="/verify-email" element={<AuthPage key="verify" mode="verify" />} />
             <Route element={<RequireSession />}>
+              <Route path="/workspace" element={<Overview />} />
               <Route path="/account" element={<Account />} />
               {sections.map((section) => (
                 <Route

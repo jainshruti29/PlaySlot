@@ -28,6 +28,12 @@ class ManageSports implements SportsCatalog {
     }
 
     @Override
+    @PreAuthorize("permitAll()")
+    public List<Sport> listEnabled() {
+        return store.list().stream().filter(Sport::enabled).toList();
+    }
+
+    @Override
     public Optional<Sport> find(UUID id) {
         return store.find(id);
     }
