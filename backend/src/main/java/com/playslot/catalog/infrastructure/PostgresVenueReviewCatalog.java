@@ -157,6 +157,23 @@ class PostgresVenueReviewCatalog implements VenueReviewCatalog {
     }
 
     @Override
+    public List<PublicCourt> publicCourts(UUID venueId) {
+        return jdbc.query("""
+            SELECT c.id, c.name, c.resource_type, c.surface, c.capacity, c.indoor,
+                   array_agg(s.name ORDER BY s.name, s.id) AS sports
+            FROM catalog.venues v
+            JOIN catalog.courts c ON c.venue_id = v.id AND c.status = 'ACTIVE'
+            JOIN catalog.court_sports cs ON cs.court_id = c.id AND cs.enabled
+            JOIN catalog.sports s ON s.id = cs.sport_id AND s.enabled
+            WHERE v.id = ? AND v.publication_state = 'PUBLISHED' AND v.approval_state = 'APPROVED'
+            GROUP BY c.id
+            ORDER BY c.name, c.id
+            """, (rs, row) -> new PublicCourt(rs.getObject("id", UUID.class), rs.getString("name"),
+                rs.getString("resource_type"), rs.getString("surface"), rs.getObject("capacity", Integer.class),
+                rs.getObject("indoor", Boolean.class), List.of((String[]) rs.getArray("sports").getArray())), venueId);
+    }
+
+    @Override
     public Optional<Court> court(UUID venueId, UUID courtId) {
         return jdbc.query(COURTS + " WHERE venue_id = ? AND id = ?", COURT, venueId, courtId).stream().findFirst();
     }

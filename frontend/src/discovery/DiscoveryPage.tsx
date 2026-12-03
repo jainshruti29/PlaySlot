@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import MyLocationRounded from '@mui/icons-material/MyLocationRounded';
@@ -6,9 +6,12 @@ import LocationOnOutlined from '@mui/icons-material/LocationOnOutlined';
 import SearchRounded from '@mui/icons-material/SearchRounded';
 import SportsTennisRounded from '@mui/icons-material/SportsTennisRounded';
 import { Alert, Button } from '@mui/material';
+import { Link } from 'react-router';
 import { fetchSports, searchVenues } from './discoveryApi';
 import type { Coordinates, DiscoverySearch } from './discoveryApi';
 import './discovery.css';
+
+const VenueMap = lazy(() => import('./VenueMap'));
 
 const cities = [
   { label: 'Bengaluru', latitude: 12.9716, longitude: 77.5946 },
@@ -30,6 +33,11 @@ export default function DiscoveryPage() {
   const [locationMessage, setLocationMessage] = useState('');
   const [locating, setLocating] = useState(false);
   const [search, setSearch] = useState<DiscoverySearch & { label: string }>();
+  const [selectedId, setSelectedId] = useState<string>();
+  const selectMarker = useCallback((id: string) => {
+    setSelectedId(id);
+    document.getElementById(`discovery-result-${id}`)?.scrollIntoView({ block: 'nearest' });
+  }, []);
   const requestVersion = useRef(0);
   const locationField = useRef<HTMLSelectElement>(null);
   const sports = useQuery({
@@ -105,6 +113,7 @@ export default function DiscoveryPage() {
     ) {
       void results.refetch();
     } else {
+      setSelectedId(undefined);
       setSearch(nextSearch);
     }
   }
@@ -224,29 +233,68 @@ export default function DiscoveryPage() {
             </p>
           )}
           {!!results.data?.items.length && (
-            <ul className="discovery-venues">
-              {results.data.items.map((venue) => (
-                <li key={venue.venueId}>
-                  <article>
-                    <span className="discovery-venue-icon" aria-hidden="true">
-                      <SportsTennisRounded />
-                    </span>
-                    <h3>{venue.name}</h3>
-                    <p>
-                      <LocationOnOutlined aria-hidden="true" fontSize="small" />
-                      {venue.distanceMeters < 1000
-                        ? `${venue.distanceMeters} m away`
-                        : `${kilometers.format(venue.distanceMeters / 1000)} km away`}
-                    </p>
-                    {venue.indicativePricePaise !== null && (
-                      <p className="discovery-price">
-                        From {currency.format(venue.indicativePricePaise / 100)} / hour
+            <div className="discovery-map-results">
+              <Suspense fallback={<p role="status">Loading map…</p>}>
+                <VenueMap
+                  venues={results.data.items}
+                  selectedId={selectedId}
+                  onSelect={selectMarker}
+                />
+              </Suspense>
+              <ul className="discovery-venues discovery-map-list" aria-label="Nearby venues">
+                {results.data.items.map((venue, index) => (
+                  <li
+                    key={venue.venueId}
+                    id={`discovery-result-${venue.venueId}`}
+                    className={
+                      selectedId === venue.venueId ? 'discovery-result-selected' : undefined
+                    }
+                  >
+                    <article>
+                      <span className="discovery-venue-icon" aria-hidden="true">
+                        <SportsTennisRounded />
+                      </span>
+                      <h3>
+                        {index + 1}. {venue.name}
+                      </h3>
+                      <p>
+                        <LocationOnOutlined aria-hidden="true" fontSize="small" />
+                        {venue.distanceMeters < 1000
+                          ? `${venue.distanceMeters} m away`
+                          : `${kilometers.format(venue.distanceMeters / 1000)} km away`}
                       </p>
-                    )}
-                  </article>
-                </li>
-              ))}
-            </ul>
+                      {venue.indicativePricePaise !== null && (
+                        <p className="discovery-price">
+                          From {currency.format(venue.indicativePricePaise / 100)} / hour
+                        </p>
+                      )}
+                      <div className="discovery-card-actions">
+                        <Button
+                          type="button"
+                          aria-label={`Show ${venue.name} on map`}
+                          aria-pressed={selectedId === venue.venueId}
+                          onClick={() => {
+                            setSelectedId(venue.venueId);
+                            document
+                              .getElementById('discovery-map')
+                              ?.scrollIntoView({ block: 'nearest' });
+                          }}
+                        >
+                          Show on map
+                        </Button>
+                        <Button
+                          component={Link}
+                          to={`/discover/venues/${venue.venueId}`}
+                          aria-label={`View details for ${venue.name}`}
+                        >
+                          View details
+                        </Button>
+                      </div>
+                    </article>
+                  </li>
+                ))}
+              </ul>
+            </div>
           )}
         </section>
       )}

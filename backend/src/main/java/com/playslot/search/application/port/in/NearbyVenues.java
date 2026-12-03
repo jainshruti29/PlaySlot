@@ -10,6 +10,8 @@ public interface NearbyVenues {
 
     Page find(Query query);
 
+    Long indicativePrice(UUID venueId);
+
     long MAX_PRICE_PAISE = 9_007_199_254_740_991L;
 
     enum CourtType { COURT, TURF }
@@ -64,11 +66,8 @@ public interface NearbyVenues {
         }
     }
 
-    record Venue(UUID venueId, String name, long distanceMeters, Long indicativePricePaise) {
-        public Venue(UUID venueId, String name, long distanceMeters) {
-            this(venueId, name, distanceMeters, null);
-        }
-    }
+    record Venue(UUID venueId, String name, long distanceMeters, Long indicativePricePaise,
+                 double latitude, double longitude) {}
 
     record Page(List<Venue> items, Position nextPosition) {
         public Page {

@@ -11,7 +11,10 @@ public interface OwnerOnboarding {
     record Venue(UUID venueId, String name, Address address, double latitude, double longitude, String venueTimeZone,
                  List<String> amenities, List<PhotoLink> media, String publicationState, String approvalState, long version) {}
     record PublicVenue(UUID venueId, String name, Address address, double latitude, double longitude, String venueTimeZone,
-                       List<String> amenities, List<PhotoLink> media) {}
+                       List<String> amenities, List<PhotoLink> media, List<PublicCourt> courts,
+                       Long indicativePricePaise) {}
+    record PublicCourt(UUID courtId, String name, String resourceType, String surface, Integer capacity,
+                       Boolean indoor, List<String> sports) {}
     record PhotoLink(UUID mediaId, String url, String altText) {}
     record Summary(UUID venueId, String name, String publicationState, String approvalState) {}
     record SportOption(UUID id, String name) {}

@@ -1029,6 +1029,19 @@ class FlywayMigrationIT {
             "{\"action\":\"APPROVE\",\"expectedVersion\":7,\"reasonCode\":\"PROFILE_CHECKED\"}").statusCode()).isEqualTo(200);
         assertThat(venueCommand(client, partner + "/lifecycle", owner.access(), "photo-publish",
             "{\"action\":\"PUBLISH\",\"expectedVersion\":8}").statusCode()).isEqualTo(200);
+        jdbc.update("""
+            INSERT INTO search.indicative_offers (court_id, sport_id, starts_at, price_paise, fresh_until)
+            SELECT c.id, cs.sport_id, now() + interval '1 hour', 60000, now() + interval '1 day'
+            FROM catalog.courts c
+            JOIN catalog.court_sports cs ON cs.court_id = c.id AND cs.enabled
+            WHERE c.venue_id = ? AND c.status = 'ACTIVE'
+            """, venueId);
+        var details = call(client, "GET", publicPath, null);
+        assertThat(details.statusCode()).isEqualTo(200);
+        assertThat((String) JsonPath.read(details.body(), "$.media[0].mediaId")).isEqualTo(mediaId);
+        assertThat((Integer) JsonPath.read(details.body(), "$.indicativePricePaise")).isEqualTo(60000);
+        List<String> listedSports = JsonPath.read(details.body(), "$.courts[0].sports");
+        assertThat(listedSports).isNotEmpty();
         var picture = client.send(HttpRequest.newBuilder(uri(publicPath + "/media/" + mediaId)).GET().build(),
             HttpResponse.BodyHandlers.ofByteArray());
         assertThat(picture.statusCode()).isEqualTo(200);
@@ -1037,6 +1050,7 @@ class FlywayMigrationIT {
         assertThat(decoded.getHeight()).isEqualTo(3);
         assertThat(venueCommand(client, partner + "/lifecycle", owner.access(), "photo-withdraw",
             "{\"action\":\"WITHDRAW\",\"expectedVersion\":9}").statusCode()).isEqualTo(200);
+        assertThat(call(client, "GET", publicPath, null).statusCode()).isEqualTo(404);
         assertThat(call(client, "GET", publicPath + "/media/" + mediaId, null).statusCode()).isEqualTo(404);
     }
 
@@ -1366,11 +1380,11 @@ class FlywayMigrationIT {
 
         var firstPage = nearbyVenues.find(searchQuery(1500, null, 1, null));
         assertThat(firstPage.items()).containsExactly(
-            new NearbyVenues.Venue(first, "Search Venue", 0));
+            new NearbyVenues.Venue(first, "Search Venue", 0, null, 0, 12));
         var secondPage = nearbyVenues.find(searchQuery(1500, null, 10, firstPage.nextPosition()));
         assertThat(secondPage.items()).containsExactly(
-            new NearbyVenues.Venue(second, "Search Venue", 0),
-            new NearbyVenues.Venue(further, "Search Venue", 1113));
+            new NearbyVenues.Venue(second, "Search Venue", 0, null, 0, 12),
+            new NearbyVenues.Venue(further, "Search Venue", 1113, null, 0, 12.01));
         assertThat(secondPage.nextPosition()).isNull();
         assertThat(nearbyVenues.find(searchQuery(1113, football, 10, null)).items()).isEmpty();
         assertThat(nearbyVenues.find(searchQuery(1114, football, 10, null)).items())
@@ -1386,7 +1400,7 @@ class FlywayMigrationIT {
         addSearchVenue(venue, -179.995, "PUBLISHED", "ACTIVE", tennis, true);
 
         assertThat(nearbyVenues.find(new NearbyVenues.Query(0, 179.995, 1114, tennis, 10, null)).items())
-            .containsExactly(new NearbyVenues.Venue(venue, "Search Venue", 1113));
+            .containsExactly(new NearbyVenues.Venue(venue, "Search Venue", 1113, null, 0, -179.995));
     }
 
     private NearbyVenues.Query searchQuery(int radius, UUID sport, int limit, NearbyVenues.Position after) {
@@ -1418,11 +1432,11 @@ class FlywayMigrationIT {
         addTurfOffer(far, 21.02, tennis, 10, true);
 
         var ascending = nearbyVenues.find(filteredSearch(tennis, 1500L, 2000L, NearbyVenues.Sort.PRICE_ASC, 1, null));
-        assertThat(ascending.items()).containsExactly(new NearbyVenues.Venue(cheap, "Search Venue", 223, 1500L));
+        assertThat(ascending.items()).containsExactly(new NearbyVenues.Venue(cheap, "Search Venue", 223, 1500L, 0, 21.002));
         assertThat(ascending.nextPosition()).isNotNull();
         var remainder = nearbyVenues.find(filteredSearch(tennis, 1500L, 2000L, NearbyVenues.Sort.PRICE_ASC, 1,
             ascending.nextPosition()));
-        assertThat(remainder.items()).containsExactly(new NearbyVenues.Venue(expensive, "Search Venue", 111, 2000L));
+        assertThat(remainder.items()).containsExactly(new NearbyVenues.Venue(expensive, "Search Venue", 111, 2000L, 0, 21.001));
         assertThat(remainder.nextPosition()).isNull();
 
         var descending = nearbyVenues.find(filteredSearch(tennis, null, null, NearbyVenues.Sort.PRICE_DESC, 10, null));

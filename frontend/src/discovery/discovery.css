@@ -171,6 +171,134 @@
   font-weight: 750;
 }
 
+.discovery-map-results {
+  --map-height: 420px;
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(260px, 1fr);
+  align-items: start;
+  gap: 16px;
+}
+
+.discovery-map-panel {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  background: #fff;
+}
+
+.discovery-map {
+  isolation: isolate;
+  height: var(--map-height);
+  background: #e7eee7;
+}
+
+.discovery-map-panel footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 12px;
+  padding: 8px 12px;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.discovery-map .discovery-pin {
+  display: grid;
+  place-items: center;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  background: #284e38;
+  color: #fff;
+  box-shadow: 0 2px 7px #142a2266;
+  font:
+    800 14px system-ui,
+    sans-serif;
+}
+
+.discovery-map .discovery-pin-selected {
+  background: #702d16;
+  outline: 2px solid #702d16;
+  outline-offset: 2px;
+}
+
+.discovery-map .discovery-pin:focus-visible {
+  outline: 3px solid #132a72;
+  outline-offset: 3px;
+}
+
+.discovery-map-list {
+  grid-template-columns: 1fr;
+  max-height: var(--map-height);
+  overflow: auto;
+  margin: 0;
+  padding: 3px;
+}
+
+.discovery-result-selected article {
+  border-color: #315540;
+  background: #edf5ec;
+  box-shadow: inset 3px 0 #315540;
+}
+
+.discovery-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.venue-details {
+  display: grid;
+  gap: 20px;
+}
+
+.venue-details-back {
+  justify-self: start;
+}
+
+.venue-details :is(section, .venue-details-heading) {
+  min-width: 0;
+  padding: clamp(16px, 3vw, 28px);
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  background: #fff;
+}
+
+.venue-details :is(h1, h2, h3) {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.venue-details .venue-details-heading {
+  background: #edf5ec;
+}
+
+.venue-details-heading .discovery-price {
+  color: var(--green);
+  font-weight: 750;
+}
+
+.venue-details-columns,
+.venue-photo-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+  gap: 12px;
+}
+
+.venue-photo-grid {
+  padding: 0;
+  list-style: none;
+}
+
+.venue-photo-grid img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+  border-radius: 12px;
+  background: #e7eee7;
+}
+
 @media (max-width: 1080px) {
   .discovery-controls {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
@@ -180,5 +308,12 @@
 @media (max-width: 520px) {
   .discovery-controls {
     grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 760px) {
+  .discovery-map-results {
+    --map-height: 300px;
+    grid-template-columns: minmax(0, 1fr);
   }
 }

@@ -10,6 +10,7 @@ import java.util.function.Supplier;
 import com.playslot.catalog.application.port.in.VenueReviewCatalog;
 import com.playslot.booking.application.port.in.CourtInventoryGates;
 import com.playslot.identity.application.port.in.GrantPartnerRole;
+import com.playslot.search.application.port.in.NearbyVenues;
 import com.playslot.venue.application.port.in.OwnerOnboarding;
 import com.playslot.venue.application.port.out.OnboardingStore;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -29,9 +30,11 @@ class ManageOwnerOnboarding implements OwnerOnboarding {
     private final GrantPartnerRole roles;
     private final CourtInventoryGates inventory;
     private final ObjectMapper json;
+    private final NearbyVenues nearbyVenues;
 
     ManageOwnerOnboarding(OnboardingStore store, VenueReviewCatalog catalog, GrantPartnerRole roles,
-                          CourtInventoryGates inventory, ObjectMapper json) {
+                          CourtInventoryGates inventory, ObjectMapper json, NearbyVenues nearbyVenues) {
+        this.nearbyVenues = nearbyVenues;
         this.store = store;
         this.catalog = catalog;
         this.roles = roles;
@@ -170,8 +173,13 @@ class ManageOwnerOnboarding implements OwnerOnboarding {
             throw new Rejected(MISSING);
         }
         var venue = view(row);
+        var courts = catalog.publicCourts(venueId).stream()
+            .map(court -> new PublicCourt(court.courtId(), court.name(), court.resourceType(), court.surface(),
+                court.capacity(), court.indoor(), court.sports())).toList();
+        var activeAmenities = catalog.options().amenities();
         return new PublicVenue(venue.venueId(), venue.name(), venue.address(), venue.latitude(), venue.longitude(),
-            venue.venueTimeZone(), venue.amenities(), venue.media());
+            venue.venueTimeZone(), venue.amenities().stream().filter(activeAmenities::contains).toList(),
+            venue.media(), courts, nearbyVenues.indicativePrice(venueId));
     }
 
     @Override

@@ -29,6 +29,9 @@ public interface VenueReviewCatalog {
                         Integer capacity, Boolean indoor) {}
     Court createCourt(UUID id, UUID venueId, CourtDetails details);
     List<Court> courts(UUID venueId);
+    record PublicCourt(UUID courtId, String name, String resourceType, String surface, Integer capacity,
+                       Boolean indoor, List<String> sports) {}
+    List<PublicCourt> publicCourts(UUID venueId);
     Optional<Court> court(UUID venueId, UUID courtId);
     Court editCourt(UUID venueId, UUID courtId, CourtDetails details);
     List<UUID> courtIds(UUID venueId);

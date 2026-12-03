@@ -17,7 +17,10 @@ The customer home page uses the anonymous discovery endpoints below. These provi
 | Endpoint | Behavior |
 |---|---|
 | `GET /api/v1/discovery/sports` | Lists IDs and names for enabled sports. |
-| `GET /api/v1/discovery/venues` | Accepts required `latitude` and `longitude`, optional `radiusMeters` (default 10,000), and optional `sportId`. Returns `items` with venue IDs, names, distances, and nullable indicative prices, plus `hasMore` when a narrower search may help. Responses use `Cache-Control: no-store`. |
+| `GET /api/v1/discovery/venues` | Accepts required `latitude` and `longitude`, optional `radiusMeters` (default 10,000), and optional `sportId`. Returns `items` with venue IDs, names, public coordinates, distances, and nullable indicative prices, plus `hasMore` when a narrower search may help. Responses use `Cache-Control: no-store`. |
+| `GET /api/v1/venues/{venueId}` | Returns approved, published venue details, ready photos, active amenities and eligible courts with enabled sport names. Indicative price is the lowest fresh one-hour offer across eligible courts in the next seven days, or null when pricing is unavailable. |
+
+The discovery map and list share the same ordered venue results. The map uses Leaflet and defaults to OpenStreetMap raster imagery with attribution. Set `VITE_MAP_TILE_URL` and `VITE_MAP_TILE_ATTRIBUTION` together when deploying with a different tile provider. Tiles are requested by the browser when the results map opens. The list and markers remain usable if tile imagery is unavailable. [OpenStreetMap tile policy](https://operations.osmfoundation.org/policies/tiles/)
 
 Customers can select one of the home page's supported city centers and search without enabling browser geolocation. The browser requests device coordinates only when the customer chooses **Use my location**. The venue partner overview is at `/workspace`.
 

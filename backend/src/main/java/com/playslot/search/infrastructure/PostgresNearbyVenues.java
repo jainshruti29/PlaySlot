@@ -20,7 +20,7 @@ class PostgresNearbyVenues implements NearbyVenues {
                    CAST(:maxPrice AS bigint) AS max_price
         ), nearby AS (
             SELECT v.id, v.name, public.ST_Distance(v.location, r.origin, true) AS distance_m,
-                   eligible.price_paise
+                   eligible.price_paise, v.location
             FROM catalog.venues v
             CROSS JOIN request r
             JOIN LATERAL (
@@ -50,13 +50,15 @@ class PostgresNearbyVenues implements NearbyVenues {
                   )
               )
         ), ranked AS (
-            SELECT id, name, price_paise, round(distance_m)::bigint AS distance_m,
+            SELECT id, name, location, price_paise, round(distance_m)::bigint AS distance_m,
                    round(distance_m * 1000)::bigint AS distance_mm,
                    CASE WHEN :priceOrder <> 0 AND price_paise IS NULL THEN 1 ELSE 0 END AS price_missing,
                    coalesce(price_paise * :priceOrder, 0) AS sort_price
             FROM nearby
         )
-        SELECT id, name, price_paise, distance_m, distance_mm, price_missing, sort_price
+        SELECT id, name, price_paise, distance_m, distance_mm, price_missing, sort_price,
+               public.ST_Y(location::public.geometry) AS latitude,
+               public.ST_X(location::public.geometry) AS longitude
         FROM ranked
         WHERE (price_missing, sort_price, distance_mm, id)
               > (:afterMissing, :afterPrice, :afterDistance, CAST(:afterVenue AS uuid))
@@ -102,7 +104,7 @@ class PostgresNearbyVenues implements NearbyVenues {
             .query((rs, row) -> {
                 UUID id = rs.getObject("id", UUID.class);
                 var venue = new Venue(id, rs.getString("name"), rs.getLong("distance_m"),
-                    rs.getObject("price_paise", Long.class));
+                    rs.getObject("price_paise", Long.class), rs.getDouble("latitude"), rs.getDouble("longitude"));
                 return new Match(venue, new Position(rs.getInt("price_missing"), rs.getLong("sort_price"),
                     rs.getLong("distance_mm"), id, anchor));
             }).list();
@@ -112,4 +114,24 @@ class PostgresNearbyVenues implements NearbyVenues {
     }
 
     private record Match(Venue venue, Position position) {}
+
+    @Override
+    public Long indicativePrice(UUID venueId) {
+        return jdbc.sql("""
+            SELECT min(o.price_paise) AS price
+            FROM catalog.venues v
+            JOIN catalog.courts c ON c.venue_id = v.id AND c.status = 'ACTIVE'
+            JOIN catalog.court_sports cs ON cs.court_id = c.id AND cs.enabled
+            JOIN catalog.sports s ON s.id = cs.sport_id AND s.enabled
+            JOIN search.indicative_offers o ON o.court_id = c.id AND o.sport_id = s.id
+            WHERE v.id = :venueId AND v.publication_state = 'PUBLISHED' AND v.approval_state = 'APPROVED'
+              AND o.starts_at BETWEEN :now AND CAST(:now AS timestamptz) + interval '167 hours'
+              AND o.fresh_until > :now
+            HAVING count(*) > 0
+            """)
+            .param("venueId", venueId)
+            .param("now", clock.instant().atOffset(ZoneOffset.UTC))
+            .query((rs, row) -> rs.getObject("price", Long.class))
+            .optional().orElse(null);
+    }
 }

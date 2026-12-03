@@ -86,7 +86,8 @@ class PlaySlotApplicationTest {
         when(sportStore.list()).thenReturn(List.of(new Sport(sportId, "tennis", "Tennis", true),
             new Sport(UUID.randomUUID(), "cricket", "Cricket", false)));
         when(nearbyVenues.find(new NearbyVenues.Query(12.9716, 77.5946, 5000, sportId, 20, null)))
-            .thenReturn(new NearbyVenues.Page(List.of(new NearbyVenues.Venue(UUID.randomUUID(), "Test Courts", 500)), null));
+            .thenReturn(new NearbyVenues.Page(List.of(
+                new NearbyVenues.Venue(UUID.randomUUID(), "Test Courts", 500, null, 12.97, 77.59)), null));
         String origin = "http://127.0.0.1:" + port + "/api/v1/discovery/";
         try (var client = HttpClient.newHttpClient()) {
             var categories = client.send(HttpRequest.newBuilder(URI.create(origin + "sports")).build(),

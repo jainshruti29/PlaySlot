@@ -23,6 +23,19 @@ import { session, useSession } from '../auth/session';
 import DiscoveryPage from '../discovery/DiscoveryPage';
 
 const VenueDashboard = lazy(() => import('../venue/VenueDashboard'));
+const VenueDetailsPage = lazy(() => import('../discovery/VenueDetailsPage'));
+
+function DiscoveryLayout() {
+  const { pathname } = useLocation();
+  return (
+    <>
+      <div hidden={pathname !== '/'}>
+        <DiscoveryPage />
+      </div>
+      <Outlet />
+    </>
+  );
+}
 
 const sections = [
   {
@@ -201,7 +214,10 @@ export default function App() {
   const { pathname } = useLocation();
   const normalizedPath = pathname.replace(/\/+$/, '') || '/';
   const currentPage = navigation.find(({ path }) => path === normalizedPath);
-  const pageTitle = currentPage?.label ?? accountPages.get(normalizedPath) ?? 'Page not found';
+  const pageTitle =
+    currentPage?.label ??
+    accountPages.get(normalizedPath) ??
+    (normalizedPath.startsWith('/discover/venues/') ? 'Venue details' : 'Page not found');
 
   useEffect(() => {
     document.title = `${pageTitle} | PlaySlot`;
@@ -259,7 +275,17 @@ export default function App() {
 
         <main className="main-content" id="main-content" tabIndex={-1}>
           <Routes>
-            <Route index element={<DiscoveryPage />} />
+            <Route element={<DiscoveryLayout />}>
+              <Route index element={null} />
+              <Route
+                path="/discover/venues/:venueId"
+                element={
+                  <Suspense fallback={<p role="status">Loading venue details…</p>}>
+                    <VenueDetailsPage />
+                  </Suspense>
+                }
+              />
+            </Route>
             <Route path="/login" element={<AuthPage key="login" mode="login" />} />
             <Route path="/register" element={<AuthPage key="register" mode="register" />} />
             <Route path="/recover" element={<AuthPage key="recover" mode="recover" />} />
