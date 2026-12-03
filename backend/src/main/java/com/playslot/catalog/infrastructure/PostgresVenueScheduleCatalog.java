@@ -90,6 +90,14 @@ class PostgresVenueScheduleCatalog implements VenueScheduleCatalog {
     }
 
     @Override
+    public Optional<LocalDate> nextScheduleDate(UUID venue, LocalDate date) {
+        return jdbc.queryForList("""
+            SELECT effective_from FROM catalog.venue_schedules
+            WHERE venue_id = ? AND effective_from > ? ORDER BY effective_from LIMIT 1
+            """, LocalDate.class, venue, date).stream().findFirst();
+    }
+
+    @Override
     public void putException(UUID venue, LocalDate date, boolean closed, List<Window> windows) {
         jdbc.update("""
             INSERT INTO catalog.venue_date_exceptions (venue_id, local_date, closed) VALUES (?, ?, ?)
@@ -126,6 +134,36 @@ class PostgresVenueScheduleCatalog implements VenueScheduleCatalog {
     }
 
     @Override
+    public Optional<List<Window>> courtException(UUID court, LocalDate date) {
+        if (jdbc.queryForList("SELECT 1 FROM catalog.court_date_exceptions WHERE court_id = ? AND local_date = ?",
+            Integer.class, court, date).isEmpty()) {
+            return Optional.empty();
+        }
+        return Optional.of(jdbc.query("""
+            SELECT opens_minute, closes_minute FROM catalog.court_exception_windows
+            WHERE court_id = ? AND local_date = ? ORDER BY opens_minute
+            """, (row, index) -> new Window(date.getDayOfWeek().getValue(), row.getInt(1), row.getInt(2)), court, date));
+    }
+
+    @Override
+    public void putCourtException(UUID court, LocalDate date, List<Window> windows) {
+        jdbc.update("""
+            INSERT INTO catalog.court_date_exceptions (court_id, local_date) VALUES (?, ?)
+            ON CONFLICT (court_id, local_date) DO UPDATE SET updated_at = now()
+            """, court, date);
+        jdbc.update("DELETE FROM catalog.court_exception_windows WHERE court_id = ? AND local_date = ?", court, date);
+        jdbc.batchUpdate("""
+            INSERT INTO catalog.court_exception_windows (court_id, local_date, opens_minute, closes_minute)
+            VALUES (?, ?, ?, ?)
+            """, windows.stream().map(window -> new Object[] {court, date, window.startMinute(), window.endMinute()}).toList());
+    }
+
+    @Override
+    public boolean deleteCourtException(UUID court, LocalDate date) {
+        return jdbc.update("DELETE FROM catalog.court_date_exceptions WHERE court_id = ? AND local_date = ?", court, date) == 1;
+    }
+
+    @Override
     public boolean changeZone(UUID venue, String zone) {
         return jdbc.update("""
             UPDATE catalog.venues SET time_zone = ?, version = version + 1, submitted_version = NULL,
@@ -157,10 +195,21 @@ class PostgresVenueScheduleCatalog implements VenueScheduleCatalog {
     }
 
     @Override
-    public boolean cancelClosure(UUID venue, UUID closure) {
-        return jdbc.update("""
-            UPDATE catalog.venue_closures SET cancelled_at = coalesce(cancelled_at, now()) WHERE venue_id = ? AND id = ?
-            """, venue, closure) == 1;
+    public Optional<Closure> cancelClosure(UUID venue, UUID closure) {
+        return jdbc.query("""
+            UPDATE catalog.venue_closures SET cancelled_at = now()
+            WHERE venue_id = ? AND id = ? AND cancelled_at IS NULL
+            RETURNING id, court_id, starts_at, ends_at, reason
+            """, (row, index) -> new Closure(row.getObject(1, UUID.class), row.getObject(2, UUID.class),
+                row.getObject(3, OffsetDateTime.class).toInstant(), row.getObject(4, OffsetDateTime.class).toInstant(),
+                row.getString(5)), venue, closure).stream().findFirst();
+    }
+
+    @Override
+    public boolean hasClosure(UUID venue, UUID closure) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+            SELECT EXISTS (SELECT 1 FROM catalog.venue_closures WHERE venue_id = ? AND id = ?)
+            """, Boolean.class, venue, closure));
     }
 
     private static OffsetDateTime utc(Instant instant) { return instant.atOffset(ZoneOffset.UTC); }

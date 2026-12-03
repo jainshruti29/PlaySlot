@@ -24,7 +24,7 @@ public final class SlotGrid {
             return start.isBefore(other.end) && other.start.isBefore(end);
         }
 
-        boolean contains(Interval other) {
+        public boolean contains(Interval other) {
             return !other.start.isBefore(start) && !other.end.isAfter(end);
         }
     }
@@ -39,7 +39,7 @@ public final class SlotGrid {
         if (!start.isBefore(end) || windows.isEmpty()) {
             return List.of();
         }
-        var opening = openingIntervals(date, zone, start, end, windows);
+        var opening = openingIntervals(date, zone, windows);
         var result = new ArrayList<Interval>();
         var duration = Duration.ofMinutes(durationMinutes);
         for (Instant cellStart = start, cellEnd = start.plus(duration);
@@ -53,8 +53,12 @@ public final class SlotGrid {
         return List.copyOf(result);
     }
 
-    private static List<Interval> openingIntervals(LocalDate date, ZoneId zone, Instant start, Instant end,
-                                                    List<Window> windows) {
+    public static List<Interval> openingIntervals(LocalDate date, ZoneId zone, List<Window> windows) {
+        Instant start = date.atStartOfDay(zone).toInstant();
+        Instant end = date.plusDays(1).atStartOfDay(zone).toInstant();
+        if (!start.isBefore(end) || windows.isEmpty()) {
+            return List.of();
+        }
         var cuts = new TreeSet<Instant>(List.of(start, end));
         var rules = zone.getRules();
         for (var transition = rules.nextTransition(start);

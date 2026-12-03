@@ -53,9 +53,21 @@ class VenueHoursController {
     @PutMapping(path = "/hours/exceptions/{date}", consumes = "application/json")
     ResponseEntity<Void> exception(Authentication principal, @PathVariable UUID venueId, @PathVariable LocalDate date,
                                    @Valid @RequestBody ExceptionInput input) {
-        var intervals = input.intervals().stream()
-            .map(interval -> new VenueHours.Interval(interval.startMinute(), interval.endMinute())).toList();
-        hours.setException(actor(principal), venueId, date, input.closed(), intervals);
+        hours.setException(actor(principal), venueId, date, input.closed(), intervals(input));
+        return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build();
+    }
+
+    @PutMapping(path = "/courts/{courtId}/hours/exceptions/{date}", consumes = "application/json")
+    ResponseEntity<Void> courtException(Authentication principal, @PathVariable UUID venueId, @PathVariable UUID courtId,
+                                        @PathVariable LocalDate date, @Valid @RequestBody ExceptionInput input) {
+        hours.setCourtException(actor(principal), venueId, courtId, date, input.closed(), intervals(input));
+        return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build();
+    }
+
+    @DeleteMapping("/courts/{courtId}/hours/exceptions/{date}")
+    ResponseEntity<Void> removeCourtException(Authentication principal, @PathVariable UUID venueId,
+                                              @PathVariable UUID courtId, @PathVariable LocalDate date) {
+        hours.removeCourtException(actor(principal), venueId, courtId, date);
         return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build();
     }
 
@@ -80,6 +92,11 @@ class VenueHoursController {
     }
 
     private static UUID actor(Authentication principal) { return UUID.fromString(principal.getName()); }
+
+    private static List<VenueHours.Interval> intervals(ExceptionInput input) {
+        return input.intervals().stream()
+            .map(interval -> new VenueHours.Interval(interval.startMinute(), interval.endMinute())).toList();
+    }
 
     record WeeklyInput(@NotNull LocalDate effectiveFrom, @NotNull @Size(max = 70) List<@NotNull @Valid WeeklyWindow> windows) {}
     record WeeklyWindow(@NotNull @Min(1) @Max(7) Integer day, @NotNull Integer startMinute, @NotNull Integer endMinute) {}

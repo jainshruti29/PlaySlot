@@ -100,7 +100,7 @@ PS-052 creates the slot table and its PostgreSQL constraints in Flyway V16. The 
 
 PS-053 adds effective-dated grid settings in V17 and generation ownership by local day. `GenerateSlots.generate` reconciles one court and day in one transaction, reading current Calendar inputs after locking the court gate. The periodic job reads the current rolling horizon and is opt-in through `PLAYSLOT_SLOT_GENERATION_ENABLED=true`. It runs after 60 seconds and then every 15 minutes by default. Existing inventory with no generation ownership and slots already started remain untouched. Future generation-owned slots can be withdrawn and restored under the same ID without erasing their prices. V17 leaves existing rows unowned and requires no backfill.
 
-Booking claim persistence, claim-aware calendar changes, staff grid-configuration commands, and event-triggered regeneration are subsequent integration work. Before enabling booking writes, integrate claim checks under the same gate so calendar changes cannot invalidate a held or confirmed generated slot.
+PS-056 adds claim-aware calendar edits under the same court gates. Regeneration keeps existing cells that overlap a confirmed booking or unexpired hold. Booking claim commands, staff grid-configuration commands, and event-triggered regeneration remain subsequent integration work.
 
 ## Pricing rules
 

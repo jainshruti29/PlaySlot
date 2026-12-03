@@ -25,12 +25,12 @@ class PostgresActiveCourtClaims implements ActiveCourtClaims {
     @Override
     public List<Claim> overlapping(UUID courtId, Instant from, Instant to, Instant asOf) {
         return jdbc.query("""
-            SELECT starts_at, ends_at FROM booking.court_claims
+            SELECT starts_at, ends_at, kind FROM booking.court_claims
             WHERE court_id = ? AND released_at IS NULL
               AND (kind <> 'HELD' OR hold_expires_at > ?)
               AND tstzrange(starts_at, ends_at, '[)') && tstzrange(?, ?, '[)')
             """, (row, index) -> new Claim(row.getObject(1, OffsetDateTime.class).toInstant(),
-                row.getObject(2, OffsetDateTime.class).toInstant()),
+                row.getObject(2, OffsetDateTime.class).toInstant(), Kind.valueOf(row.getString(3))),
             courtId, asOf.atOffset(ZoneOffset.UTC), from.atOffset(ZoneOffset.UTC), to.atOffset(ZoneOffset.UTC));
     }
 }

@@ -19,11 +19,16 @@ public interface VenueScheduleCatalog {
     List<PublicCourt> publicCourts(UUID venueId, UUID courtId);
 
     long addSchedule(UUID venue, LocalDate effectiveFrom, String zone, List<Window> windows);
+    Optional<LocalDate> nextScheduleDate(UUID venue, LocalDate date);
     void putException(UUID venue, LocalDate date, boolean closed, List<Window> windows);
     boolean hasException(UUID venue, LocalDate date);
     List<Window> hours(UUID venue, LocalDate date, boolean exception);
+    Optional<List<Window>> courtException(UUID court, LocalDate date);
+    void putCourtException(UUID court, LocalDate date, List<Window> windows);
+    boolean deleteCourtException(UUID court, LocalDate date);
     boolean changeZone(UUID venue, String zone);
     boolean addClosure(UUID venue, Closure closure);
     List<Closure> closures(UUID venue, Instant from, Instant to);
-    boolean cancelClosure(UUID venue, UUID closure);
+    Optional<Closure> cancelClosure(UUID venue, UUID closure);
+    boolean hasClosure(UUID venue, UUID closure);
 }

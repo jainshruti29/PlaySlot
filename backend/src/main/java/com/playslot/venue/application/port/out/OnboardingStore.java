@@ -13,6 +13,7 @@ public interface OnboardingStore {
     List<UUID> venuesFor(UUID userId);
     void addOwner(UUID venueId, UUID userId);
     void audit(UUID actor, UUID applicant, UUID venue, String action, String reason);
+    void auditSchedule(UUID actor, UUID venue, String action, String changeJson);
     boolean reserve(UUID actor, String operation, String key, byte[] hash);
     Optional<String> response(UUID actor, String operation, String key, byte[] hash);
     void saveResponse(UUID actor, String operation, String key, String response);

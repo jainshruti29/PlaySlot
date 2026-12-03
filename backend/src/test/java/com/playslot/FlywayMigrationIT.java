@@ -1187,7 +1187,7 @@ class FlywayMigrationIT {
         assertThat(jdbc.queryForList("""
             SELECT version FROM flyway.flyway_schema_history
             WHERE success AND version IS NOT NULL ORDER BY installed_rank
-            """, String.class)).startsWith("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19");
+            """, String.class)).startsWith("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20");
         assertThat(jdbc.queryForList("""
             SELECT extname FROM pg_extension WHERE extname IN ('postgis', 'btree_gist')
             """, String.class)).containsExactlyInAnyOrder("postgis", "btree_gist");
@@ -1880,6 +1880,109 @@ class FlywayMigrationIT {
             assertThat(call(client, "GET", "/api/v1/courts/" + hiddenCourt + "/slots?date=" + date, null).statusCode())
                 .isEqualTo(404);
         }
+    }
+
+    @Test
+    void ownerCalendarControlsPreserveClaimsAndAuditOnlyCommittedChanges() throws Exception {
+        try (var client = HttpClient.newHttpClient()) {
+            var owner = registerAndLogin(client);
+            var outsider = registerAndLogin(client);
+            replacePlatformRole(owner.userId(), "PARTNER");
+            replacePlatformRole(outsider.userId(), "PARTNER");
+            var zone = ZoneId.of("Asia/Kolkata");
+            LocalDate date = LocalDate.now(zone).plusDays(3);
+            UUID venue = UUID.randomUUID();
+            UUID tennis = jdbc.queryForObject("SELECT id FROM catalog.sports WHERE code = 'tennis'", UUID.class);
+            UUID court = addSearchVenue(venue, 75, "PUBLISHED", "ACTIVE", tennis, true);
+            jdbc.update("UPDATE catalog.venues SET time_zone = 'Asia/Kolkata' WHERE id = ?", venue);
+            jdbc.update("INSERT INTO booking.court_inventory_gates (court_id, created_at) VALUES (?, now())", court);
+            jdbc.update("""
+                INSERT INTO venue.venue_memberships (venue_id, user_id, venue_role, created_at, updated_at)
+                VALUES (?, ?, 'OWNER', now(), now())
+                """, venue, owner.userId());
+            UUID schedule = UUID.randomUUID();
+            jdbc.update("""
+                INSERT INTO catalog.venue_schedules (id, venue_id, revision, effective_from, time_zone)
+                VALUES (?, ?, 1, ?, 'Asia/Kolkata')
+                """, schedule, venue, date.minusDays(1));
+            jdbc.update("""
+                INSERT INTO catalog.schedule_windows (schedule_id, iso_weekday, opens_minute, closes_minute)
+                VALUES (?, ?, 540, 780)
+                """, schedule, date.getDayOfWeek().getValue());
+            jdbc.update("""
+                INSERT INTO availability.court_slot_grids (court_id, effective_from, duration_minutes) VALUES (?, ?, 30)
+                """, court, date);
+            assertThat(generator.generate(court, date).activated()).isEqualTo(8);
+            Instant booked = date.atTime(10, 0).atZone(zone).toInstant();
+            Instant held = booked.plusSeconds(3600);
+            addAvailabilityClaim(court, "BOOKED", booked, "null", "null");
+            addAvailabilityClaim(court, "HELD", held, "now() + interval '1 hour'", "null");
+            var initialSlots = generatedSlotIds(court);
+            String path = "/api/v1/partner/venues/" + venue;
+            String exception = path + "/courts/" + court + "/hours/exceptions/" + date;
+            String closed = "{\"closed\":true,\"intervals\":[]}";
+            assertThat(profileWrite(client, "PUT", exception, outsider.access(), closed).statusCode()).isEqualTo(404);
+            assertReserved(profileWrite(client, "PUT", exception, owner.access(), closed));
+            assertReserved(profileWrite(client, "PUT", path + "/hours/exceptions/" + date, owner.access(), closed));
+            assertReserved(profileWrite(client, "POST", path + "/hours", owner.access(),
+                "{\"effectiveFrom\":\"" + date + "\",\"windows\":[]}"));
+            assertReserved(profileWrite(client, "POST", path + "/closures", owner.access(),
+                closurePayload(null, booked, booked.plusSeconds(1800))));
+            assertReserved(profileWrite(client, "POST", path + "/closures", owner.access(),
+                closurePayload(court, held, held.plusSeconds(1800))));
+            assertReserved(venueRequest(client, "PATCH", "/api/v1/venues/" + venue + "/courts/" + court,
+                owner.access(), "occupied-court-inactive", "{\"status\":\"INACTIVE\",\"expectedVersion\":0}"));
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM venue.onboarding_audit WHERE venue_id = ?", Integer.class, venue))
+                .isZero();
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM catalog.venue_schedules WHERE venue_id = ?", Integer.class, venue))
+                .isEqualTo(1);
+
+            var adjusted = """
+                {"closed":false,"intervals":[{"startMinute":600,"endMinute":780}]}
+                """;
+            assertThat(profileWrite(client, "PUT", exception, owner.access(), adjusted).statusCode()).isEqualTo(204);
+            assertThat(profileWrite(client, "PUT", exception, owner.access(), adjusted).statusCode()).isEqualTo(204);
+            assertThat(generatedSlotIds(court)).containsExactlyElementsOf(initialSlots.subList(2, 8));
+            assertThat(call(client, "DELETE", exception, owner.access()).statusCode()).isEqualTo(204);
+            assertThat(generatedSlotIds(court)).containsExactlyElementsOf(initialSlots);
+
+            Instant noon = booked.plusSeconds(7200);
+            var blocked = profileWrite(client, "POST", path + "/closures", owner.access(),
+                closurePayload(court, noon, noon.plusSeconds(1800)));
+            assertThat(blocked.statusCode()).isEqualTo(201);
+            String id = JsonPath.read(blocked.body(), "$.id");
+            String slots = "/api/v1/courts/" + court + "/slots?date=" + date;
+            List<String> blockedStarts = JsonPath.read(call(client, "GET", slots, null).body(), "$.slots[*].startsAt");
+            assertThat(blockedStarts).doesNotContain(noon.toString(), booked.toString(), held.toString());
+            assertThat(generator.generate(court, date).withdrawn()).isEqualTo(1);
+            assertThat(call(client, "DELETE", path + "/closures/" + id, owner.access()).statusCode()).isEqualTo(204);
+            assertThat(call(client, "DELETE", path + "/closures/" + id, owner.access()).statusCode()).isEqualTo(204);
+            List<String> reopened = JsonPath.read(call(client, "GET", slots, null).body(), "$.slots[*].startsAt");
+            assertThat(reopened).contains(noon.toString()).doesNotContain(booked.toString(), held.toString());
+            assertThat(generatedSlotIds(court)).containsExactlyElementsOf(initialSlots);
+
+            assertThat(jdbc.queryForList("""
+                SELECT action FROM venue.onboarding_audit WHERE venue_id = ? AND actor_id = ?
+                    AND schedule_change IS NOT NULL ORDER BY id
+                """, String.class, venue, owner.userId())).containsExactly(
+                    "COURT_HOURS_EXCEPTION", "COURT_HOURS_EXCEPTION_REMOVED",
+                    "VENUE_MAINTENANCE_ADDED", "VENUE_MAINTENANCE_CANCELLED");
+            assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM booking.court_claims WHERE court_id = ?
+                    AND kind IN ('BOOKED', 'HELD') AND released_at IS NULL
+                """, Integer.class, court)).isEqualTo(2);
+        }
+    }
+
+    private static void assertReserved(HttpResponse<String> response) {
+        assertThat(response.statusCode()).isEqualTo(409);
+        assertThat((String) JsonPath.read(response.body(), "$.code")).isEqualTo("RESERVED_INVENTORY");
+    }
+
+    private static String closurePayload(UUID court, Instant start, Instant end) {
+        String courtField = court == null ? "" : "\"courtId\":\"" + court + "\",";
+        return "{%s\"startsAt\":\"%s\",\"endsAt\":\"%s\",\"reason\":\"Court upkeep\"}"
+            .formatted(courtField, start, end);
     }
 
     private void addAvailabilityClaim(UUID court, String kind, Instant start, String expiry, String release) {

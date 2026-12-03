@@ -49,7 +49,8 @@ class PostgresSlotProjection implements SlotProjection {
     }
 
     @Override
-    public Result reconcile(UUID courtId, LocalDate date, Interval day, List<Interval> desired, Instant now) {
+    public Result reconcile(UUID courtId, LocalDate date, Interval day, List<Interval> desired,
+                            List<Interval> reservations, Instant now) {
         var protectedIntervals = jdbc.query("""
             SELECT starts_at, ends_at FROM availability.slots
             WHERE court_id = ? AND status = 'ACTIVE' AND starts_at < ? AND ends_at > ?
@@ -57,7 +58,8 @@ class PostgresSlotProjection implements SlotProjection {
             """, (row, index) -> new Interval(row.getObject(1, OffsetDateTime.class).toInstant(),
                 row.getObject(2, OffsetDateTime.class).toInstant()),
             courtId, utc(day.end()), utc(day.start()), date, utc(now));
-        var eligible = desired.stream().filter(cell -> protectedIntervals.stream().noneMatch(cell::overlaps)).toList();
+        var eligible = desired.stream().filter(cell -> protectedIntervals.stream().noneMatch(cell::overlaps)
+            && reservations.stream().noneMatch(cell::overlaps)).toList();
         var expected = new HashSet<>(eligible);
         var existing = jdbc.query("""
             SELECT id, starts_at, ends_at FROM availability.slots
@@ -67,7 +69,7 @@ class PostgresSlotProjection implements SlotProjection {
                     row.getObject(3, OffsetDateTime.class).toInstant())), courtId, date, utc(now));
         int withdrawn = 0;
         for (var slot : existing) {
-            if (!expected.remove(slot.interval())) {
+            if (!expected.remove(slot.interval()) && reservations.stream().noneMatch(slot.interval()::overlaps)) {
                 withdrawn += jdbc.update("""
                     UPDATE availability.slots
                     SET status = 'WITHDRAWN', withdrawn_at = greatest(clock_timestamp(), created_at),

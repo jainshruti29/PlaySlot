@@ -6,7 +6,9 @@ import java.util.UUID;
 
 public interface ActiveCourtClaims {
 
-    record Claim(Instant startsAt, Instant endsAt) {}
+    enum Kind { HELD, BOOKED, MAINTENANCE }
+
+    record Claim(Instant startsAt, Instant endsAt, Kind kind) {}
 
     List<Claim> overlapping(UUID courtId, Instant from, Instant to, Instant asOf);
 }

@@ -76,6 +76,14 @@ class PostgresOnboardingStore implements OnboardingStore {
     }
 
     @Override
+    public void auditSchedule(UUID actor, UUID venue, String action, String changeJson) {
+        jdbc.update("""
+            INSERT INTO venue.onboarding_audit (actor_id, venue_id, action, recorded_at, schedule_change)
+            VALUES (?, ?, ?, now(), CAST(? AS jsonb))
+            """, actor, venue, action, changeJson);
+    }
+
+    @Override
     public boolean reserve(UUID actor, String operation, String key, byte[] hash) {
         return jdbc.update("""
             INSERT INTO venue.onboarding_commands (actor_id, operation, command_key, request_hash)

@@ -2,6 +2,8 @@ package com.playslot.venue.application;
 
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.Clock;
+import java.time.Instant;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -9,6 +11,7 @@ import java.util.function.Supplier;
 
 import com.playslot.catalog.application.port.in.VenueReviewCatalog;
 import com.playslot.booking.application.port.in.CourtInventoryGates;
+import com.playslot.booking.application.port.in.ActiveCourtClaims;
 import com.playslot.identity.application.port.in.GrantPartnerRole;
 import com.playslot.search.application.port.in.NearbyVenues;
 import com.playslot.venue.application.port.in.OwnerOnboarding;
@@ -31,15 +34,20 @@ class ManageOwnerOnboarding implements OwnerOnboarding {
     private final CourtInventoryGates inventory;
     private final ObjectMapper json;
     private final NearbyVenues nearbyVenues;
+    private final ActiveCourtClaims claims;
+    private final Clock clock;
 
     ManageOwnerOnboarding(OnboardingStore store, VenueReviewCatalog catalog, GrantPartnerRole roles,
-                          CourtInventoryGates inventory, ObjectMapper json, NearbyVenues nearbyVenues) {
+                          CourtInventoryGates inventory, ObjectMapper json, NearbyVenues nearbyVenues,
+                          ActiveCourtClaims claims, Clock clock) {
         this.nearbyVenues = nearbyVenues;
         this.store = store;
         this.catalog = catalog;
         this.roles = roles;
         this.inventory = inventory;
         this.json = json;
+        this.claims = claims;
+        this.clock = clock;
     }
 
     @Override
@@ -263,6 +271,16 @@ class ManageOwnerOnboarding implements OwnerOnboarding {
             }
             if ("SUSPENDED".equals(currentVenue.approvalState()) || "RETIRED".equals(current.status())) {
                 throw new Rejected(STATE_CONFLICT);
+            }
+            boolean removesEligibility = ("ACTIVE".equals(current.status()) && details.status() != null
+                && !"ACTIVE".equals(details.status()))
+                || (details.sportIds() != null && !details.sportIds().containsAll(current.sportIds()));
+            if (removesEligibility) {
+                var now = clock.instant();
+                if (claims.overlapping(courtId, now, Instant.parse("9999-12-31T23:59:59Z"), now).stream()
+                    .anyMatch(claim -> claim.kind() != ActiveCourtClaims.Kind.MAINTENANCE)) {
+                    throw new Rejected(RESERVED_INVENTORY);
+                }
             }
             VenueReviewCatalog.Court updated;
             try {

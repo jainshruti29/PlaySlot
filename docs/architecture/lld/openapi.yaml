@@ -926,6 +926,67 @@ paths:
             "application/problem+json":
               schema:
                 $ref: "#/components/schemas/Problem"
+  "/partner/venues/{venueId}/courts/{courtId}/hours/exceptions/{date}":
+    put:
+      tags: ["Venues"]
+      operationId: "setCourtDateException"
+      description: "An owner or manager narrows one court's hours for the local date within the venue's effective opening hours."
+      parameters:
+        - $ref: "#/components/parameters/VenueId"
+        - $ref: "#/components/parameters/CourtId"
+        - name: "date"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+            format: "date"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              $ref: "#/components/schemas/VenueDateException"
+      responses:
+        "204":
+          description: "Court date exception applied."
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/InvalidAccessToken"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: "RESERVED_INVENTORY when the edit would affect an active reservation."
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+    delete:
+      tags: ["Venues"]
+      operationId: "removeCourtDateException"
+      description: "An owner or manager restores the venue's effective hours for this court and local date."
+      parameters:
+        - $ref: "#/components/parameters/VenueId"
+        - $ref: "#/components/parameters/CourtId"
+        - name: "date"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+            format: "date"
+      responses:
+        "204":
+          description: "Court date exception removed or already absent."
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/InvalidAccessToken"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   "/partner/venues/{venueId}/time-zone":
     put:
       tags: ["Venues"]

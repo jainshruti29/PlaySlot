@@ -69,6 +69,8 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
                 "Supply valid, nonoverlapping schedule intervals and timezone settings.");
             case SCHEDULE_CONFLICT -> new ApiProblemException(HttpStatus.CONFLICT, "SCHEDULE_CONFLICT",
                 "The change conflicts with the venue calendar or its timezone history.");
+            case RESERVED_INVENTORY -> new ApiProblemException(HttpStatus.CONFLICT, "RESERVED_INVENTORY",
+                "The calendar change would affect an active reservation.");
         };
         return handleApiProblem(problem, request);
     }

@@ -3,6 +3,7 @@ package com.playslot.availability.application;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
@@ -31,8 +32,7 @@ class CourtSlotCalendar {
         if (!day.start().isBefore(day.end())) {
             return List.of();
         }
-        var windows = calendar.hours(venueId, date, calendar.hasException(venueId, date)).stream()
-            .map(window -> new SlotGrid.Window(window.startMinute(), window.endMinute())).toList();
+        var windows = windows(venueId, courtId, date);
         if (windows.isEmpty()) {
             return List.of();
         }
@@ -40,5 +40,25 @@ class CourtSlotCalendar {
             .filter(closure -> closure.courtId() == null || closure.courtId().equals(courtId))
             .map(closure -> new SlotGrid.Interval(closure.startsAt(), closure.endsAt())).toList();
         return SlotGrid.cells(date, zone, slots.durationMinutes(courtId, date), windows, closures, asOf);
+    }
+
+    List<SlotGrid.Window> windows(UUID venueId, UUID courtId, LocalDate date) {
+        var venueHours = calendar.hours(venueId, date, calendar.hasException(venueId, date));
+        var exception = calendar.courtException(courtId, date);
+        if (exception.isEmpty()) {
+            return venueHours.stream().map(window -> new SlotGrid.Window(window.startMinute(), window.endMinute()))
+                .toList();
+        }
+        var intersection = new ArrayList<SlotGrid.Window>();
+        for (var venueWindow : venueHours) {
+            for (var courtWindow : exception.get()) {
+                int start = Math.max(venueWindow.startMinute(), courtWindow.startMinute());
+                int end = Math.min(venueWindow.endMinute(), courtWindow.endMinute());
+                if (start < end) {
+                    intersection.add(new SlotGrid.Window(start, end));
+                }
+            }
+        }
+        return intersection;
     }
 }

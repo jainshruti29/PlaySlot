@@ -14,6 +14,8 @@ public interface VenueHours {
     CalendarDay day(UUID actor, UUID venue, LocalDate date);
     long setWeekly(UUID actor, UUID venue, LocalDate date, List<Window> windows);
     void setException(UUID actor, UUID venue, LocalDate date, boolean closed, List<Interval> intervals);
+    void setCourtException(UUID actor, UUID venue, UUID court, LocalDate date, boolean closed, List<Interval> intervals);
+    void removeCourtException(UUID actor, UUID venue, UUID court, LocalDate date);
     void setZone(UUID actor, UUID venue, String zone);
     Closure close(UUID actor, UUID venue, UUID court, Instant start, Instant end, String reason);
     void cancel(UUID actor, UUID venue, UUID closure);
