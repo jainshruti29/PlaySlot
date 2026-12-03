@@ -6,7 +6,7 @@ import java.util.UUID;
 
 public interface GenerateSlots {
 
-    int HORIZON_DAYS = 31;
+    int horizonDays();
 
     record Target(UUID courtId, LocalDate firstDate) {}
     record Result(int activated, int withdrawn) {}

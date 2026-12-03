@@ -11,7 +11,6 @@ import java.util.List;
 import java.util.UUID;
 
 import com.playslot.availability.application.port.in.FindAvailability;
-import com.playslot.availability.application.port.in.GenerateSlots;
 import com.playslot.availability.application.port.out.SlotProjection;
 import com.playslot.availability.domain.SlotGrid.Interval;
 import com.playslot.booking.application.port.in.ActiveCourtClaims;
@@ -30,15 +29,17 @@ class ReadAvailability implements FindAvailability {
     private final ActiveCourtClaims claims;
     private final PricingRules pricing;
     private final Clock clock;
+    private final SlotGenerationSettings settings;
 
     ReadAvailability(VenueScheduleCatalog catalog, CourtSlotCalendar calendar, SlotProjection slots,
-                     ActiveCourtClaims claims, PricingRules pricing, Clock clock) {
+                     ActiveCourtClaims claims, PricingRules pricing, Clock clock, SlotGenerationSettings settings) {
         this.catalog = catalog;
         this.calendar = calendar;
         this.slots = slots;
         this.claims = claims;
         this.pricing = pricing;
         this.clock = clock;
+        this.settings = settings;
     }
 
     @Override
@@ -53,7 +54,7 @@ class ReadAvailability implements FindAvailability {
         Instant asOf = clock.instant();
         ZoneId zone = ZoneId.of(venue.timeZone());
         var today = asOf.atZone(zone).toLocalDate();
-        var lastDay = today.plusDays(GenerateSlots.HORIZON_DAYS);
+        var lastDay = today.plusDays(settings.horizonDays());
         var requested = query.date() == null ? new Interval(query.from(), query.to())
             : CourtSlotCalendar.day(query.date(), zone);
         Instant from = requested.start().isBefore(asOf) ? asOf : requested.start();

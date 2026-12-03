@@ -17,12 +17,17 @@ import java.util.UUID;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
+import javax.sql.DataSource;
 
 import com.jayway.jsonpath.JsonPath;
 import com.playslot.availability.application.port.in.GenerateSlots;
+import com.playslot.availability.infrastructure.PostgresSlotGenerationLock;
 import com.playslot.pricing.application.port.in.PricingRules;
 import com.playslot.catalog.infrastructure.persistence.AmenityEntity;
 import com.playslot.catalog.infrastructure.persistence.VenueAmenityEntity;
@@ -81,6 +86,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = "server.address=127.0.0.1")
 @Import(FlywayMigrationIT.AuthorizationTestEndpoints.class)
 class FlywayMigrationIT {
+
+    @Autowired
+    private DataSource dataSource;
 
     @Autowired
     private PricingRules pricing;
@@ -1990,6 +1998,40 @@ class FlywayMigrationIT {
             INSERT INTO booking.court_claims (id, court_id, kind, starts_at, ends_at, hold_expires_at, released_at)
             VALUES (?, ?, ?, CAST(? AS timestamptz), CAST(? AS timestamptz), %s, %s)
             """.formatted(expiry, release), UUID.randomUUID(), court, kind, start.toString(), start.plusSeconds(1800).toString());
+    }
+
+    @Test
+    void slotSchedulerCoordinatesIndependentConnectionsAndReleasesAfterFailure() throws Exception {
+        var first = new PostgresSlotGenerationLock(dataSource);
+        var second = new PostgresSlotGenerationLock(dataSource);
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        try (var executor = Executors.newSingleThreadExecutor()) {
+            var running = executor.submit(() -> first.runIfAcquired(() -> {
+                entered.countDown();
+                try {
+                    if (!release.await(20, TimeUnit.SECONDS)) {
+                        throw new IllegalStateException("The competing scheduler did not finish");
+                    }
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(e);
+                }
+            }));
+            try {
+                assertThat(entered.await(10, TimeUnit.SECONDS)).isTrue();
+                assertThat(second.runIfAcquired(() -> {
+                    throw new AssertionError("Only one scheduler should enter");
+                })).isFalse();
+            } finally {
+                release.countDown();
+            }
+            assertThat(running.get(10, TimeUnit.SECONDS)).isTrue();
+        }
+        assertThatThrownBy(() -> first.runIfAcquired(() -> {
+            throw new IllegalStateException("fixture failure");
+        })).isInstanceOf(IllegalStateException.class);
+        assertThat(second.runIfAcquired(() -> {})).isTrue();
     }
 
     private UUID createSlotCourt(UUID venue) {

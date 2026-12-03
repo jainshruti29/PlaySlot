@@ -24,15 +24,23 @@ class GenerateSlotInventory implements GenerateSlots {
     private final CourtSlotCalendar slotCalendar;
     private final ActiveCourtClaims claims;
     private final Clock clock;
+    private final SlotGenerationSettings settings;
 
     GenerateSlotInventory(VenueScheduleCatalog calendar, CourtInventoryGates gates, SlotProjection slots,
-                          CourtSlotCalendar slotCalendar, ActiveCourtClaims claims, Clock clock) {
+                          CourtSlotCalendar slotCalendar, ActiveCourtClaims claims, Clock clock,
+                          SlotGenerationSettings settings) {
         this.calendar = calendar;
         this.gates = gates;
         this.slots = slots;
         this.slotCalendar = slotCalendar;
         this.claims = claims;
         this.clock = clock;
+        this.settings = settings;
+    }
+
+    @Override
+    public int horizonDays() {
+        return settings.horizonDays();
     }
 
     @Override
@@ -53,7 +61,7 @@ class GenerateSlotInventory implements GenerateSlots {
         var zone = ZoneId.of(court.timeZone());
         var now = clock.instant();
         var today = now.atZone(zone).toLocalDate();
-        if (date.isBefore(today) || !date.isBefore(today.plusDays(HORIZON_DAYS))) {
+        if (date.isBefore(today) || !date.isBefore(today.plusDays(horizonDays()))) {
             return new Result(0, 0);
         }
 

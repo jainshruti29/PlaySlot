@@ -102,6 +102,22 @@ PS-053 adds effective-dated grid settings in V17 and generation ownership by loc
 
 PS-056 adds claim-aware calendar edits under the same court gates. Regeneration keeps existing cells that overlap a confirmed booking or unexpired hold. Booking claim commands, staff grid-configuration commands, and event-triggered regeneration remain subsequent integration work.
 
+## Scheduled inventory generation
+
+PS-057 shares one configurable horizon between the scheduler, slot generation, reopening, and public availability. The scheduler remains opt-in with `PLAYSLOT_SLOT_GENERATION_ENABLED=true`.
+
+| Backend environment variable | Default | Behavior |
+| --- | ---: | --- |
+| `PLAYSLOT_SLOT_GENERATION_HORIZON_DAYS` | 31 | Venue-local dates including today, from 1 to 31. |
+| `PLAYSLOT_SLOT_GENERATION_INITIAL_DELAY_MS` | 60000 | Delay after startup. |
+| `PLAYSLOT_SLOT_GENERATION_DELAY_MS` | 900000 | Delay from the end of a run to the next attempt. |
+| `PLAYSLOT_SLOT_GENERATION_MAX_ATTEMPTS` | 3 | Attempts per court and date, from 1 to 5. |
+| `PLAYSLOT_SLOT_GENERATION_RETRY_BACKOFF_MS` | 250 | First transient retry delay, from 0 to 10000 ms. The delay doubles on each subsequent retry. |
+
+A nonblocking PostgreSQL advisory lock lets one replica run the sweep. The lock reserves one database connection until the sweep finishes. Keep the database pool at two connections or more and allow the lock transaction to remain idle between court-day writes. Each day commits in a separate transaction under its court gate. A replica that skips a run tries again at its next tick. A restart can safely rerun completed dates. Failed court-days are retried on the next sweep if still in the horizon.
+
+Micrometer records `playslot.slots.generation.runs`, `duration`, `days`, `retries`, and `slots` under the same prefix. The run outcome tags are `completed`, `partial`, `failed`, and `skipped`. Slot changes distinguish `activated` and `withdrawn`. Failure logs identify the court, date, attempt count, and exception type. Court IDs and dates stay out of metric tags. Metrics are available to the configured registry without changing public Actuator access.
+
 ## Pricing rules
 
 - One immutable, effective-dated rule revision defines INR paise **per slot** for a court and sport. The latest revision on or before the slot's venue-local date applies. Precedence is peak window, then the weekday (Monday–Friday) or weekend (Saturday–Sunday) rate, then the base price. Peak windows are half-open and match the slot's local **start**, including repeated wall-clock times. Overlapping peak windows on the same ISO weekday and revision are rejected. An amount applies to the entire fixed cell without proration. A grid duration change requires a matching rate revision before new cells on that grid can be quoted.

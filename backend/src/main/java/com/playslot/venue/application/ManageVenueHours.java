@@ -212,7 +212,7 @@ class ManageVenueHours implements VenueHours {
         var today = now.atZone(locked.zone()).toLocalDate();
         var first = row.startsAt().isAfter(now) ? row.startsAt().atZone(locked.zone()).toLocalDate() : today;
         var last = row.endsAt().minusNanos(1).atZone(locked.zone()).toLocalDate();
-        for (var date = first; !date.isAfter(last) && date.isBefore(today.plusDays(GenerateSlots.HORIZON_DAYS));
+        for (var date = first; !date.isAfter(last) && date.isBefore(today.plusDays(generator.horizonDays()));
              date = date.plusDays(1)) {
             for (UUID court : row.courtId() == null ? locked.courts() : List.of(row.courtId())) {
                 generator.generate(court, date);
