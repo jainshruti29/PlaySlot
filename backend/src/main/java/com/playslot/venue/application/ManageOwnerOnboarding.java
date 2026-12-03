@@ -241,6 +241,16 @@ class ManageOwnerOnboarding implements OwnerOnboarding {
 
     @Override
     @PreAuthorize("hasRole('PARTNER') && @resourceAccess.isSelf(authentication, #actor)")
+    public void requirePricingAccess(UUID actor, UUID venueId, UUID courtId) {
+        requireMembership(venueId, actor, Set.of("OWNER", "MANAGER"));
+        var court = catalog.court(venueId, courtId).orElseThrow(() -> new Rejected(MISSING));
+        if ("RETIRED".equals(court.status()) || "SUSPENDED".equals(venue(venueId, false).approvalState())) {
+            throw new Rejected(STATE_CONFLICT);
+        }
+    }
+
+    @Override
+    @PreAuthorize("hasRole('PARTNER') && @resourceAccess.isSelf(authentication, #actor)")
     public Court editCourt(UUID actor, UUID venueId, UUID courtId, long version, CourtDetails details, String key) {
         catalog.court(venueId, courtId).orElseThrow(() -> new Rejected(MISSING));
         inventory.lock(List.of(courtId));

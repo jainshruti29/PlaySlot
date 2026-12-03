@@ -20,7 +20,7 @@ class ModuleBoundariesTest {
     private static final String BASE = "com.playslot";
     private static final String SHARED_API = BASE + ".shared.api..";
     private static final List<String> FEATURES = List.of(
-        "identity", "venue", "catalog", "search", "availability", "booking",
+        "identity", "venue", "catalog", "search", "availability", "pricing", "booking",
         "payment", "notification", "administration"
     );
     private static final List<String> LAYERS = List.of("api", "application", "domain", "infrastructure");

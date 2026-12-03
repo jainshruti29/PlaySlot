@@ -9,8 +9,10 @@ import java.security.SecureRandom;
 import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.time.Instant;
+import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.time.temporal.TemporalAdjusters;
 import java.util.UUID;
 import java.util.List;
 import java.util.Map;
@@ -21,6 +23,7 @@ import javax.crypto.spec.SecretKeySpec;
 
 import com.jayway.jsonpath.JsonPath;
 import com.playslot.availability.application.port.in.GenerateSlots;
+import com.playslot.pricing.application.port.in.PricingRules;
 import com.playslot.catalog.infrastructure.persistence.AmenityEntity;
 import com.playslot.catalog.infrastructure.persistence.VenueAmenityEntity;
 import com.playslot.catalog.infrastructure.persistence.VenueEntity;
@@ -78,6 +81,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = "server.address=127.0.0.1")
 @Import(FlywayMigrationIT.AuthorizationTestEndpoints.class)
 class FlywayMigrationIT {
+
+    @Autowired
+    private PricingRules pricing;
 
     @Autowired
     private GenerateSlots generator;
@@ -1181,7 +1187,7 @@ class FlywayMigrationIT {
         assertThat(jdbc.queryForList("""
             SELECT version FROM flyway.flyway_schema_history
             WHERE success AND version IS NOT NULL ORDER BY installed_rank
-            """, String.class)).startsWith("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17");
+            """, String.class)).startsWith("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18");
         assertThat(jdbc.queryForList("""
             SELECT extname FROM pg_extension WHERE extname IN ('postgis', 'btree_gist')
             """, String.class)).containsExactlyInAnyOrder("postgis", "btree_gist");
@@ -1711,6 +1717,93 @@ class FlywayMigrationIT {
             SELECT id FROM availability.slots
             WHERE court_id = ? AND generated_on IS NOT NULL AND status = 'ACTIVE' ORDER BY starts_at
             """, UUID.class, court);
+    }
+
+    @Test
+    void configuresScopedPricingAndEvaluatesLocalPrecedenceWithoutProration() throws Exception {
+        try (var client = HttpClient.newHttpClient()) {
+            var owner = registerAndLogin(client);
+            var outsider = registerAndLogin(client);
+            replacePlatformRole(owner.userId(), "PARTNER");
+            replacePlatformRole(outsider.userId(), "PARTNER");
+            UUID venue = UUID.randomUUID();
+            UUID tennis = jdbc.queryForObject("SELECT id FROM catalog.sports WHERE code = 'tennis'", UUID.class);
+            UUID court = addSearchVenue(venue, 77.6, "DRAFT", "ACTIVE", tennis, true);
+            jdbc.update("UPDATE catalog.venues SET time_zone = 'Asia/Kolkata' WHERE id = ?", venue);
+            jdbc.update("INSERT INTO booking.court_inventory_gates (court_id, created_at) VALUES (?, now())", court);
+            jdbc.update("""
+                INSERT INTO venue.venue_memberships (venue_id, user_id, venue_role, created_at, updated_at)
+                VALUES (?, ?, 'OWNER', now(), now())
+                """, venue, owner.userId());
+            ZoneId zone = ZoneId.of("Asia/Kolkata");
+            LocalDate friday = LocalDate.now(zone).with(TemporalAdjusters.next(DayOfWeek.FRIDAY));
+            String path = "/api/v1/partner/venues/" + venue + "/courts/" + court + "/price-rules/" + tennis + "/";
+            String rules = """
+                {"durationMinutes":30,"basePaise":1000,"weekdayPaise":2000,"weekendPaise":3000,
+                 "peaks":[{"isoWeekday":5,"startMinute":1080,"endMinute":1140,"pricePaise":5000}]}
+                """;
+            assertThat(profileWrite(client, "PUT", path + friday, outsider.access(), rules).statusCode()).isEqualTo(404);
+            assertThat(profileWrite(client, "PUT", path + friday, owner.access(),
+                rules.replace("1000", "1000.5")).statusCode()).isEqualTo(400);
+            assertThat(profileWrite(client, "PUT", path + friday, owner.access(), rules.replace(
+                "\"pricePaise\":5000}]", """
+                "pricePaise":5000},{"isoWeekday":5,"startMinute":1100,"endMinute":1150,"pricePaise":6000}]
+                """.strip())).statusCode()).isEqualTo(400);
+            var configured = profileWrite(client, "PUT", path + friday, owner.access(), rules);
+            assertThat(configured.statusCode()).isEqualTo(200);
+            assertThat(profileWrite(client, "PUT", path + friday, owner.access(), rules).body())
+                .isEqualTo(configured.body());
+            assertThat(profileWrite(client, "PUT", path + friday, owner.access(),
+                rules.replace("1000", "600")).statusCode()).isEqualTo(409);
+
+            Instant start = friday.atTime(18, 45).atZone(zone).toInstant();
+            var twoCells = List.of(priceCell(start, 30), priceCell(start.plusSeconds(1800), 30));
+            var quote = pricing.price(court, tennis, twoCells).orElseThrow();
+            assertThat(quote.lines()).extracting(PricingRules.Line::kind)
+                .containsExactly(PricingRules.RateKind.PEAK, PricingRules.RateKind.WEEKDAY);
+            assertThat(quote.totalPaise()).isEqualTo(7000);
+            assertThat(pricing.price(court, tennis, twoCells)).contains(quote);
+            var saturday = friday.plusDays(1).atTime(18, 45).atZone(zone).toInstant();
+            assertThat(pricing.price(court, tennis, List.of(priceCell(saturday, 30))).orElseThrow().totalPaise())
+                .isEqualTo(3000);
+            assertThat(pricing.price(court, tennis, List.of(priceCell(start.minusSeconds(86400), 30)))).isEmpty();
+
+            LocalDate monday = friday.plusDays(3);
+            assertThat(profileWrite(client, "PUT", path + monday, owner.access(),
+                "{\"durationMinutes\":60,\"basePaise\":9007199254740991}").statusCode()).isEqualTo(200);
+            Instant mondayStart = monday.atTime(9, 0).atZone(zone).toInstant();
+            assertThat(pricing.price(court, tennis, List.of(priceCell(mondayStart, 30)))).isEmpty();
+            var base = pricing.price(court, tennis, List.of(priceCell(mondayStart, 60))).orElseThrow();
+            assertThat(base.totalPaise()).isEqualTo(PricingRules.MAX_PAISE);
+            assertThat(base.lines().getFirst().kind()).isEqualTo(PricingRules.RateKind.BASE);
+            assertThatThrownBy(() -> pricing.price(court, tennis,
+                List.of(priceCell(mondayStart, 60), priceCell(mondayStart.plusSeconds(3600), 60))))
+                .isInstanceOfSatisfying(PricingRules.Rejected.class, rejection ->
+                    assertThat(rejection.failure()).isEqualTo(PricingRules.Failure.PRICE_LIMIT));
+        }
+    }
+
+    @Test
+    @Transactional
+    void postgresRejectsOverlappingPeakWindowsForOneRevisionAndDay() {
+        UUID tennis = jdbc.queryForObject("SELECT id FROM catalog.sports WHERE code = 'tennis'", UUID.class);
+        UUID court = addSearchVenue(UUID.randomUUID(), 70, "DRAFT", "ACTIVE", tennis, true);
+        UUID revision = UUID.randomUUID();
+        jdbc.update("""
+            INSERT INTO pricing.court_rate_revisions (id, court_id, sport_id, effective_from, duration_minutes, base_paise)
+            VALUES (?, ?, ?, DATE '2030-01-01', 60, 1000)
+            """, revision, court, tennis);
+        String peak = """
+            INSERT INTO pricing.court_peak_rates (revision_id, iso_weekday, start_minute, end_minute, price_paise)
+            VALUES (?, 5, ?, ?, 2000)
+            """;
+        jdbc.update(peak, revision, 1000, 1100);
+        jdbc.update(peak, revision, 1100, 1200);
+        rejectedWith("23P01", () -> jdbc.update(peak, revision, 1099, 1101));
+    }
+
+    private static PricingRules.Cell priceCell(Instant startsAt, int minutes) {
+        return new PricingRules.Cell(startsAt, startsAt.plusSeconds(minutes * 60L));
     }
 
     private UUID createSlotCourt(UUID venue) {

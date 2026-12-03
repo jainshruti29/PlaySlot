@@ -56,5 +56,6 @@ public interface OwnerOnboarding {
     PublicVenue publicVenue(UUID venueId);
     Court createCourt(UUID actor, UUID venueId, CourtDetails details, String key);
     List<Court> courts(UUID actor, UUID venueId);
+    void requirePricingAccess(UUID actor, UUID venueId, UUID courtId);
     Court editCourt(UUID actor, UUID venueId, UUID courtId, long version, CourtDetails details, String key);
 }
