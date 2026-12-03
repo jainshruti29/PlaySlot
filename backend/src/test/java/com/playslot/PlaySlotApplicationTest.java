@@ -27,6 +27,9 @@ import static org.mockito.Mockito.when;
 class PlaySlotApplicationTest {
 
     @org.springframework.test.context.bean.override.mockito.MockitoBean
+    private com.playslot.availability.application.port.out.SlotProjection slotProjection;
+
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
     private NearbyVenues nearbyVenues;
 
     @org.springframework.test.context.bean.override.mockito.MockitoBean

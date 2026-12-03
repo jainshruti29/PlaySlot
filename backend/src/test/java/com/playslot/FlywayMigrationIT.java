@@ -9,6 +9,8 @@ import java.security.SecureRandom;
 import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.UUID;
 import java.util.List;
 import java.util.Map;
@@ -18,6 +20,7 @@ import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
 
 import com.jayway.jsonpath.JsonPath;
+import com.playslot.availability.application.port.in.GenerateSlots;
 import com.playslot.catalog.infrastructure.persistence.AmenityEntity;
 import com.playslot.catalog.infrastructure.persistence.VenueAmenityEntity;
 import com.playslot.catalog.infrastructure.persistence.VenueEntity;
@@ -75,6 +78,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = "server.address=127.0.0.1")
 @Import(FlywayMigrationIT.AuthorizationTestEndpoints.class)
 class FlywayMigrationIT {
+
+    @Autowired
+    private GenerateSlots generator;
 
     @Autowired
     private NearbyVenues nearbyVenues;
@@ -1175,7 +1181,7 @@ class FlywayMigrationIT {
         assertThat(jdbc.queryForList("""
             SELECT version FROM flyway.flyway_schema_history
             WHERE success AND version IS NOT NULL ORDER BY installed_rank
-            """, String.class)).startsWith("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16");
+            """, String.class)).startsWith("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17");
         assertThat(jdbc.queryForList("""
             SELECT extname FROM pg_extension WHERE extname IN ('postgis', 'btree_gist')
             """, String.class)).containsExactlyInAnyOrder("postgis", "btree_gist");
@@ -1632,6 +1638,79 @@ class FlywayMigrationIT {
     void rejectsSlotWithoutPhysicalCourt() {
         rejectedWith("23503", () ->
             insertSlot(UUID.randomUUID(), "2030-01-01T10:00:00Z", "2030-01-01T11:00:00Z", null));
+    }
+
+    @Test
+    @Transactional
+    void regeneratesAnOvernightCourtWithoutDuplicatesAndPreservesExistingInventory() {
+        UUID venue = createVenue();
+        UUID court = createSlotCourt(venue);
+        UUID schedule = UUID.randomUUID();
+        ZoneId zone = ZoneId.of("Asia/Kolkata");
+        LocalDate date = LocalDate.now(zone).plusDays(3);
+        LocalDate nextDate = date.plusDays(1);
+        jdbc.update("INSERT INTO booking.court_inventory_gates (court_id, created_at) VALUES (?, now())", court);
+        jdbc.update("""
+            INSERT INTO catalog.court_sports (court_id, sport_id)
+            SELECT ?, id FROM catalog.sports WHERE code = 'tennis'
+            """, court);
+        jdbc.update("""
+            INSERT INTO catalog.venue_schedules (id, venue_id, revision, effective_from, time_zone)
+            VALUES (?, ?, 1, ?, 'Asia/Kolkata')
+            """, schedule, venue, date);
+        jdbc.update("""
+            INSERT INTO catalog.schedule_windows (schedule_id, iso_weekday, opens_minute, closes_minute)
+            VALUES (?, ?, 1380, 1440), (?, ?, 0, 60)
+            """, schedule, date.getDayOfWeek().getValue(), schedule, nextDate.getDayOfWeek().getValue());
+        jdbc.update("""
+            INSERT INTO availability.court_slot_grids (court_id, effective_from, duration_minutes)
+            VALUES (?, ?, 30)
+            """, court, date);
+
+        // Model inventory predating the generator, with a price that must survive regeneration.
+        Instant localMidnight = nextDate.atStartOfDay(zone).toInstant();
+        UUID preserved = insertSlot(court, localMidnight.toString(), localMidnight.plusSeconds(1800).toString(), 1200L);
+        assertThat(generator.generate(court, date)).isEqualTo(new GenerateSlots.Result(2, 0));
+        assertThat(generator.generate(court, nextDate)).isEqualTo(new GenerateSlots.Result(1, 0));
+        var initial = generatedSlotIds(court);
+        assertThat(initial).hasSize(3);
+        assertThat(jdbc.queryForObject("""
+            SELECT min(starts_at) FROM availability.slots WHERE court_id = ?
+            """, java.time.OffsetDateTime.class, court).toInstant()).isEqualTo(localMidnight.minusSeconds(3600));
+        assertThat(generator.generate(court, date)).isEqualTo(new GenerateSlots.Result(0, 0));
+        assertThat(generator.generate(court, nextDate)).isEqualTo(new GenerateSlots.Result(0, 0));
+        assertThat(generatedSlotIds(court)).isEqualTo(initial);
+
+        UUID closure = UUID.randomUUID();
+        jdbc.update("""
+            INSERT INTO catalog.venue_closures (id, venue_id, court_id, starts_at, ends_at, reason)
+            VALUES (?, ?, ?, CAST(? AS timestamptz), CAST(? AS timestamptz), 'Fixture closure')
+            """, closure, venue, court, localMidnight.minusSeconds(300).toString(),
+            localMidnight.plusSeconds(300).toString());
+        assertThat(generator.generate(court, date)).isEqualTo(new GenerateSlots.Result(0, 1));
+        jdbc.update("""
+            INSERT INTO catalog.venue_date_exceptions (venue_id, local_date, closed) VALUES (?, ?, true)
+            """, venue, nextDate);
+        assertThat(generator.generate(court, nextDate)).isEqualTo(new GenerateSlots.Result(0, 1));
+        assertThat(jdbc.queryForObject("SELECT status FROM availability.slots WHERE id = ?", String.class, preserved))
+            .isEqualTo("ACTIVE");
+        assertThat(jdbc.queryForObject("SELECT price_paise FROM availability.slots WHERE id = ?", Long.class, preserved))
+            .isEqualTo(1200L);
+
+        jdbc.update("UPDATE catalog.venue_closures SET cancelled_at = now() WHERE id = ?", closure);
+        jdbc.update("DELETE FROM catalog.venue_date_exceptions WHERE venue_id = ? AND local_date = ?", venue, nextDate);
+        assertThat(generator.generate(court, date)).isEqualTo(new GenerateSlots.Result(1, 0));
+        assertThat(generator.generate(court, nextDate)).isEqualTo(new GenerateSlots.Result(1, 0));
+        assertThat(generatedSlotIds(court)).isEqualTo(initial);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM availability.slots WHERE court_id = ?", Integer.class, court))
+            .isEqualTo(4);
+    }
+
+    private List<UUID> generatedSlotIds(UUID court) {
+        return jdbc.queryForList("""
+            SELECT id FROM availability.slots
+            WHERE court_id = ? AND generated_on IS NOT NULL AND status = 'ACTIVE' ORDER BY starts_at
+            """, UUID.class, court);
     }
 
     private UUID createSlotCourt(UUID venue) {

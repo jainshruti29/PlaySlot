@@ -36,6 +36,11 @@ spring:
       mode: never
 
 playslot:
+  slots:
+    generation:
+      enabled: "${PLAYSLOT_SLOT_GENERATION_ENABLED:false}"
+      initial-delay-ms: "${PLAYSLOT_SLOT_GENERATION_INITIAL_DELAY_MS:60000}"
+      delay-ms: "${PLAYSLOT_SLOT_GENERATION_DELAY_MS:900000}"
   location:
     provider: "${PLAYSLOT_LOCATION_PROVIDER:mock}"
     mapbox-token: "${PLAYSLOT_MAPBOX_TOKEN:}"

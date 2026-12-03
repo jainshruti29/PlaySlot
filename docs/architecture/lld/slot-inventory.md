@@ -94,6 +94,10 @@ Extend the [database ERD](../database-erd.md) during implementation. Add an Avai
 
 PS-052 creates the slot table and its PostgreSQL constraints in Flyway V16. The active slot exclusion constraint prevents overlapping UTC intervals on the same court. Withdrawn rows remain as history and can overlap active replacement intervals with different bounds. Regeneration reuses an existing row for identical bounds. Slot prices are nullable indicative amounts in paise. Grid and calendar source stamps are introduced with generation. V16 creates and indexes a new empty table, so there is no slot data backfill.
 
+PS-053 adds effective-dated grid settings in V17 and generation ownership by local day. `GenerateSlots.generate` reconciles one court and day in one transaction, reading current Calendar inputs after locking the court gate. The periodic job reads the current rolling horizon and is opt-in through `PLAYSLOT_SLOT_GENERATION_ENABLED=true`. It runs after 60 seconds and then every 15 minutes by default. Existing inventory with no generation ownership and slots already started remain untouched. Future generation-owned slots can be withdrawn and restored under the same ID without erasing their prices. V17 leaves existing rows unowned and requires no backfill.
+
+Booking claim persistence, claim-aware calendar changes, staff grid-configuration commands, and event-triggered regeneration are subsequent integration work. Before enabling booking writes, integrate claim checks under the same gate so calendar changes cannot invalidate a held or confirmed generated slot.
+
 ## Pricing rules
 
 - One immutable, effective-dated rule revision defines INR paise **per slot** for a court and sport. Base rate is required for quoting. Optional weekday/time overrides use venue-local minutes, matched against the slot's local **start**, including repeated wall-clock times. An override wins over the base rate. Reject overlapping override windows in the same revision. An amount applies to the entire fixed cell with no proration. A grid duration change requires a matching rate revision before new cells on that grid can be quoted.

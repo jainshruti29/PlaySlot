@@ -5,10 +5,12 @@ import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 import com.playslot.catalog.application.port.in.VenueScheduleCatalog;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -17,9 +19,31 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional(propagation = Propagation.MANDATORY)
 class PostgresVenueScheduleCatalog implements VenueScheduleCatalog {
 
+    private static final String GENERATION_COURTS = """
+        SELECT c.id, c.venue_id, v.time_zone, c.status = 'ACTIVE' AND EXISTS (
+            SELECT 1 FROM catalog.court_sports cs
+            JOIN catalog.sports s ON s.id = cs.sport_id AND s.enabled
+            WHERE cs.court_id = c.id AND cs.enabled
+        ) AS eligible
+        FROM catalog.courts c
+        JOIN catalog.venues v ON v.id = c.venue_id
+        """;
+    private static final RowMapper<GenerationCourt> GENERATION_COURT = (row, index) -> new GenerationCourt(
+        row.getObject(1, UUID.class), row.getObject(2, UUID.class), row.getString(3), row.getBoolean(4));
+
     private final JdbcTemplate jdbc;
 
     PostgresVenueScheduleCatalog(JdbcTemplate jdbc) { this.jdbc = jdbc; }
+
+    @Override
+    public Optional<GenerationCourt> generationCourt(UUID courtId) {
+        return jdbc.query(GENERATION_COURTS + " WHERE c.id = ?", GENERATION_COURT, courtId).stream().findFirst();
+    }
+
+    @Override
+    public List<GenerationCourt> generationCourts() {
+        return jdbc.query(GENERATION_COURTS + " ORDER BY c.id", GENERATION_COURT);
+    }
 
     @Override
     public long addSchedule(UUID venue, LocalDate effectiveFrom, String zone, List<Window> windows) {
