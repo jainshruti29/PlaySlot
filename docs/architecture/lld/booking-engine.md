@@ -144,3 +144,21 @@ sequenceDiagram
 - Race expiry, cancellation and verified confirmation under independent transactions. Exercise exact cutoff and expiry instants, duplicate delivery, provider mismatch and late capture after resale. Confirm that the replacement claim survives.
 - Repeat a booking or cancellation after a simulated lost response. Verify request mismatch handling, quote uniqueness, one applied capture, durable outbox records and a single refund intent.
 - Exercise owner and venue membership isolation, refund caps, policy changes after reservation, and receipt integrity after slot regeneration.
+
+## Booking persistence (PS-062)
+
+Flyway V22 creates `booking.bookings`, `booking.booking_items`,
+`booking.slot_holds` and `booking.idempotency_records`. Each item keeps its
+original slot, interval and price in paise, with currency on the booking. The
+original hold deadline is immutable. Claim changes record its lifecycle. The
+idempotency key is scoped to the actor, operation and route target. The command
+layer must map collection targets to a stable UUID per operation.
+
+Deferred checks validate item coverage, aggregate price, the linked court claim
+and the hold when the transaction commits. The existing court claim exclusion
+constraint continues to arbitrate physical court reservations. V19 court claims
+without a booking link remain valid. V22 adds a unique key to availability slots
+for the composite foreign key that validates an item's slot identity and interval.
+
+The pricing module will own quote lookup and validation when the quote store is
+introduced. V22 reserves each quote ID for a single booking.

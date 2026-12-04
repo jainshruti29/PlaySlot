@@ -1198,7 +1198,7 @@ class FlywayMigrationIT {
         assertThat(jdbc.queryForList("""
             SELECT version FROM flyway.flyway_schema_history
             WHERE success AND version IS NOT NULL ORDER BY installed_rank
-            """, String.class)).startsWith("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21");
+            """, String.class)).startsWith("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22");
         assertThat(jdbc.queryForList("""
             SELECT extname FROM pg_extension WHERE extname IN ('postgis', 'btree_gist')
             """, String.class)).containsExactlyInAnyOrder("postgis", "btree_gist");
@@ -2151,6 +2151,138 @@ class FlywayMigrationIT {
         } while (System.nanoTime() < deadline);
         throw new AssertionError("Both schedule requests should wait on the same court gate");
     }
+
+    @Test
+    @Transactional
+    void bookingSchemaAcceptsAtomicConfirmationAndRejectsDuplicateReceipt() {
+        var data = bookingFixture();
+        insertBooking(data, data.actor(), 3000);
+        insertBookingItem(data, data.firstSlot(), 1, 1500);
+        insertBookingItem(data, data.secondSlot(), 2, 1500);
+        insertBookingClaim(data, true);
+        reserveBookingReceipt(data);
+        jdbc.update("""
+            UPDATE booking.idempotency_records
+            SET booking_id = ?, response_status = 201, response_body = jsonb_build_object('bookingId', ?::text)
+            WHERE actor_id = ? AND operation_key = 'reserve-1'
+            """, data.booking(), data.booking(), data.actor());
+        jdbc.execute("SET CONSTRAINTS ALL IMMEDIATE");
+        jdbc.execute("SET CONSTRAINTS ALL DEFERRED");
+        jdbc.update("""
+            UPDATE booking.court_claims SET kind = 'BOOKED', hold_expires_at = NULL WHERE booking_id = ?
+            """, data.booking());
+        jdbc.update("""
+            UPDATE booking.bookings SET status = 'CONFIRMED', confirmed_at = now(), updated_at = now() WHERE id = ?
+            """, data.booking());
+        jdbc.execute("SET CONSTRAINTS ALL IMMEDIATE");
+        assertThat(jdbc.queryForObject("SELECT status FROM booking.bookings WHERE id = ?", String.class, data.booking()))
+            .isEqualTo("CONFIRMED");
+        rejectedWith("23505", () -> reserveBookingReceipt(data));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"missing-item", "wrong-total", "missing-claim", "missing-hold", "gap", "incomplete-receipt"})
+    @Transactional
+    void bookingSchemaRejectsIncompleteAggregates(String defect) {
+        var data = bookingFixture();
+        insertBooking(data, data.actor(), "wrong-total".equals(defect) ? 3100 : 3000);
+        insertBookingItem(data, data.firstSlot(), 1, 1500);
+        if (!"missing-item".equals(defect)) {
+            insertBookingItem(data, data.secondSlot(), "gap".equals(defect) ? 3 : 2, 1500);
+        }
+        if (!"missing-claim".equals(defect)) {
+            insertBookingClaim(data, !"missing-hold".equals(defect));
+        }
+        if ("incomplete-receipt".equals(defect)) {
+            reserveBookingReceipt(data);
+        }
+        rejectedWith("23514", () -> jdbc.execute("SET CONSTRAINTS ALL IMMEDIATE"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"foreign-customer", "duplicate-quote", "cross-court-item", "mutable-item", "mutable-total"})
+    @Transactional
+    void bookingSchemaPreservesOwnershipAndSnapshots(String defect) {
+        var data = bookingFixture();
+        if ("foreign-customer".equals(defect)) {
+            UUID another = createUser(UUID.randomUUID() + "@example.test").id();
+            rejectedWith("23514", () -> insertBooking(data, another, 3000));
+            return;
+        }
+        insertBooking(data, data.actor(), 3000);
+        switch (defect) {
+            case "duplicate-quote" -> {
+                var duplicate = new BookingFixture(data.actor(), data.court(), data.sport(), UUID.randomUUID(),
+                    data.quote(), data.firstSlot(), data.secondSlot());
+                rejectedWith("23505", () -> insertBooking(duplicate, data.actor(), 3000));
+            }
+            case "cross-court-item" -> {
+                UUID otherCourt = createSlotCourt(createVenue());
+                UUID otherSlot = insertSlot(otherCourt, "2030-01-01T10:00:00Z", "2030-01-01T11:00:00Z", null);
+                rejectedWith("23503", () -> insertBookingItem(data, otherSlot, 1, 1500));
+            }
+            case "mutable-item" -> {
+                insertBookingItem(data, data.firstSlot(), 1, 1500);
+                rejectedWith("23514", () -> jdbc.update("""
+                    UPDATE booking.booking_items SET amount_paise = 42 WHERE booking_id = ?
+                    """, data.booking()));
+            }
+            case "mutable-total" -> rejectedWith("23514", () -> jdbc.update("""
+                UPDATE booking.bookings SET total_paise = 42 WHERE id = ?
+                """, data.booking()));
+            default -> throw new AssertionError(defect);
+        }
+    }
+
+    private BookingFixture bookingFixture() {
+        UUID actor = createUser(UUID.randomUUID() + "@example.test").id();
+        UUID sport = jdbc.queryForObject("SELECT id FROM catalog.sports WHERE code = 'tennis'", UUID.class);
+        UUID court = addSearchVenue(UUID.randomUUID(), 70, "DRAFT", "ACTIVE", sport, true);
+        jdbc.update("INSERT INTO booking.court_inventory_gates (court_id, created_at) VALUES (?, now())", court);
+        UUID first = insertSlot(court, "2030-01-01T10:00:00Z", "2030-01-01T11:00:00Z", null);
+        UUID second = insertSlot(court, "2030-01-01T11:00:00Z", "2030-01-01T12:00:00Z", null);
+        return new BookingFixture(actor, court, sport, UUID.randomUUID(), UUID.randomUUID(), first, second);
+    }
+
+    private void insertBooking(BookingFixture data, UUID customer, long total) {
+        jdbc.update("""
+            INSERT INTO booking.bookings (id, court_id, sport_id, customer_user_id, created_by, quote_id, channel,
+                status, starts_at, ends_at, total_paise, cancellation_policy_snapshot)
+            VALUES (?, ?, ?, ?, ?, ?, 'CUSTOMER', 'PENDING_PAYMENT', '2030-01-01T10:00:00Z',
+                '2030-01-01T12:00:00Z', ?, '{"version":1}')
+            """, data.booking(), data.court(), data.sport(), customer, data.actor(), data.quote(), total);
+    }
+
+    private void insertBookingItem(BookingFixture data, UUID slot, int item, long price) {
+        jdbc.update("""
+            INSERT INTO booking.booking_items (booking_id, court_id, item_no, slot_id, starts_at, ends_at, amount_paise)
+            SELECT ?, ?, ?, id, starts_at, ends_at, ? FROM availability.slots WHERE id = ?
+            """, data.booking(), data.court(), item, price, slot);
+    }
+
+    private void insertBookingClaim(BookingFixture data, boolean includeHold) {
+        UUID claim = UUID.randomUUID();
+        jdbc.update("""
+            INSERT INTO booking.court_claims (id, court_id, kind, starts_at, ends_at, hold_expires_at, booking_id)
+            VALUES (?, ?, 'HELD', '2030-01-01T10:00:00Z', '2030-01-01T12:00:00Z', '2030-01-01T09:05:00Z', ?)
+            """, claim, data.court(), data.booking());
+        if (includeHold) {
+            jdbc.update("""
+                INSERT INTO booking.slot_holds (booking_id, claim_id, expires_at, created_at)
+                VALUES (?, ?, '2030-01-01T09:05:00Z', '2030-01-01T09:00:00Z')
+                """, data.booking(), claim);
+        }
+    }
+
+    private void reserveBookingReceipt(BookingFixture data) {
+        jdbc.update("""
+            INSERT INTO booking.idempotency_records (actor_id, operation, target_id, operation_key, request_hash)
+            VALUES (?, 'RESERVE', ?, 'reserve-1', ?)
+            """, data.actor(), new UUID(0, 0), new byte[32]);
+    }
+
+    private record BookingFixture(UUID actor, UUID court, UUID sport, UUID booking, UUID quote,
+                                  UUID firstSlot, UUID secondSlot) {}
 
     private UUID createSlotCourt(UUID venue) {
         UUID court = UUID.randomUUID();
