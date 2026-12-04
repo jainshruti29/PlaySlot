@@ -302,3 +302,21 @@ screen shows the server hold deadline and refreshes pending status. Availability
 conflicts link back to the venue to choose new sessions. Booking history uses the
 customer cursor API. The flow ends in pending payment until payment integration
 is available.
+
+
+## PostgreSQL concurrency verification (PS-070)
+
+From `backend/`, run the focused suite with Docker available.
+
+```text
+mvn -B -ntp -Pci-migrations -Dmanagement.health.mail.enabled=false -Dit.test=BookingConcurrencyIT verify
+```
+
+Testcontainers starts a disposable PostGIS database and Flyway applies the production migrations.
+
+The suite uses independent transactions and checks committed active court
+claims for single-slot contention across sports, overlapping multi-slot
+selections, duplicate keys, expiry versus confirmation, and cancellation
+versus resale. It verifies that a losing request leaves no booking items or
+receipt, and that cancellation replay leaves the replacement claim intact.
+Payment confirmation is exercised at the database boundary.
