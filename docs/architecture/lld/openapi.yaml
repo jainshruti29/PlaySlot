@@ -2847,7 +2847,7 @@ components:
       additionalProperties: false
     Quote:
       type: "object"
-      required: ["quoteId", "courtId", "sportId", "slotIds", "expiresAt", "amountPaise", "currency"]
+      required: ["quoteId", "courtId", "sportId", "slotIds", "expiresAt", "amountPaise", "currency", "venueTimeZone", "lines"]
       properties:
         quoteId:
           type: "string"
@@ -2880,6 +2880,35 @@ components:
         currency:
           type: "string"
           const: "INR"
+        venueTimeZone:
+          type: "string"
+          description: "IANA timezone used to display the session times."
+        lines:
+          type: "array"
+          minItems: 1
+          maxItems: 48
+          description: "Server-priced sessions in chronological order. Line amounts sum to the quote total."
+          items:
+            type: "object"
+            required: ["slotId", "startsAt", "endsAt", "amountPaise"]
+            properties:
+              slotId:
+                type: "string"
+                format: "uuid"
+              startsAt:
+                type: "string"
+                format: "date-time"
+                pattern: "Z$"
+              endsAt:
+                type: "string"
+                format: "date-time"
+                pattern: "Z$"
+              amountPaise:
+                type: "integer"
+                format: "int64"
+                minimum: 0
+                maximum: 9007199254740991
+            additionalProperties: false
       additionalProperties: false
     HoldRequest:
       type: "object"

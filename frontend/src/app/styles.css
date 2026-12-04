@@ -575,3 +575,39 @@ a {
     min-height: 133px;
   }
 }
+
+.booking-summary {
+  max-width: 48rem;
+}
+
+.booking-lines {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.booking-lines > li,
+.booking-total {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding-block: 0.75rem;
+  border-bottom: 1px solid var(--line, #dce3e8);
+}
+
+.booking-total {
+  margin-top: 0;
+}
+
+.booking-history {
+  max-width: 56rem;
+  margin-bottom: 1rem;
+}
+
+@media (max-width: 540px) {
+  .booking-history > li {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+}

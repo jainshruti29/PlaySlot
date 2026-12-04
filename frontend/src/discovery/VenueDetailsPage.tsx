@@ -1,6 +1,6 @@
 import { Alert, Button } from '@mui/material';
 import { useQuery } from '@tanstack/react-query';
-import { Link, useParams } from 'react-router';
+import { Link, useNavigate, useParams } from 'react-router';
 import { ApiError } from '../api/client';
 import { fetchVenueDetails, publicPhotoUrl, venueIdPattern } from './discoveryApi';
 import SlotSelection from './SlotSelection';
@@ -15,6 +15,7 @@ function amenityLabel(code: string) {
 }
 
 export default function VenueDetailsPage() {
+  const navigate = useNavigate();
   const { venueId = '' } = useParams();
   const validId = venueIdPattern.test(venueId);
   const details = useQuery({
@@ -63,6 +64,15 @@ export default function VenueDetailsPage() {
               venueId={venueId}
               zone={venue.venueTimeZone}
               courts={venue.courts}
+              onCheckout={(courtId, sportId, slotIds) => {
+                const params = new URLSearchParams({
+                  venue: venueId,
+                  court: courtId,
+                  sport: sportId,
+                });
+                for (const slotId of slotIds) params.append('slot', slotId);
+                navigate(`/checkout?${params}`);
+              }}
             />
             <section aria-labelledby="venue-photos-heading">
               <h2 id="venue-photos-heading">Photos</h2>

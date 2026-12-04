@@ -47,7 +47,10 @@ export default function AuthPage({ mode }: { mode: AuthMode }) {
   const newPassword = mode !== 'login';
   const from = location.state?.from as unknown;
   const next =
-    typeof from === 'string' && ['/account', '/venues', '/availability', '/bookings'].includes(from)
+    typeof from === 'string' &&
+    (['/account', '/venues', '/availability', '/bookings', '/checkout'].includes(from) ||
+      from.startsWith('/checkout?') ||
+      /^\/bookings\/[0-9a-f-]{36}$/i.test(from))
       ? from
       : '/account';
 
@@ -85,7 +88,7 @@ export default function AuthPage({ mode }: { mode: AuthMode }) {
         await authApi.register(address, password);
         navigate('/login', {
           replace: true,
-          state: { message: 'You can now try signing in or reset your password.' },
+          state: { from: next, message: 'You can now try signing in or reset your password.' },
         });
       } else if (!confirming) {
         await authApi.requestCode(flow, address);
@@ -191,11 +194,13 @@ export default function AuthPage({ mode }: { mode: AuthMode }) {
         )}
         {mode === 'login' ? (
           <>
-            <Link to="/register">Create an account</Link>
+            <Link to="/register" state={{ from: next }}>
+              Create an account
+            </Link>
             <Link to="/recover">Forgot password?</Link>
           </>
         ) : (
-          <Link to={profile ? '/account' : '/login'}>
+          <Link to={profile ? '/account' : '/login'} state={{ from: next }}>
             {profile ? 'Back to account' : 'Back to sign in'}
           </Link>
         )}

@@ -284,3 +284,21 @@ online bookings, `REFUND_REQUIRED` using unique event identities. The refund
 consumer must resolve the verified capture and refundable amount from payment
 records before calling the provider. A pending cancellation has no known
 capture and leaves any late capture to payment reconciliation.
+
+
+## Customer checkout (PS-069)
+
+The browser sends a court, sport and consecutive slot IDs to
+`POST /api/v1/booking-quotes`. Booking checks current inventory and uses
+Pricing to resolve each line amount and revision. V27 stores the customer-owned
+quote and its five-minute deadline. Quoting does not place a hold. The customer
+uses the quote ID with `POST /api/v1/bookings`; Booking then rechecks current
+inventory under the court gate and uses the existing idempotent reservation
+transaction. A customer can recover a successful reservation by retrying the
+same quote and reservation key after an ambiguous response.
+
+Checkout displays the quoted line amounts. After reservation, the status
+screen shows the server hold deadline and refreshes pending status. Availability
+conflicts link back to the venue to choose new sessions. Booking history uses the
+customer cursor API. The flow ends in pending payment until payment integration
+is available.

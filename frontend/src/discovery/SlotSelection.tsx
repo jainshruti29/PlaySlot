@@ -49,10 +49,12 @@ export default function SlotSelection({
   venueId,
   zone,
   courts,
+  onCheckout,
 }: {
   venueId: string;
   zone: string;
   courts: Court[];
+  onCheckout: (courtId: string, sportId: string, slotIds: string[]) => void;
 }) {
   const [today] = useState(() => localDate(zone));
   const [date, setDate] = useState(today);
@@ -60,7 +62,6 @@ export default function SlotSelection({
   const [selection, setSelection] = useState<Selection>();
   const [message, setMessage] = useState('');
   const [checking, setChecking] = useState(false);
-  const [verified, setVerified] = useState(false);
   const clock = new Intl.DateTimeFormat('en-IN', {
     timeZone: zone,
     hour: 'numeric',
@@ -84,13 +85,11 @@ export default function SlotSelection({
 
   function reset() {
     setSelection(undefined);
-    setVerified(false);
     setMessage('');
   }
 
   function toggle(courtId: string, slot: AvailableSlot) {
     if (!slot.available || slot.pricePaise === null) return;
-    setVerified(false);
     setMessage('');
     if (selection && selection.courtId !== courtId) {
       setMessage('Clear your selection before choosing another court.');
@@ -142,16 +141,15 @@ export default function SlotSelection({
       }
       if (matched.some((slot, index) => slot.pricePaise !== selection.slots[index].pricePaise)) {
         setSelection({ ...selection, slots: matched });
-        setVerified(false);
         setMessage('The price changed. Review the new total and continue again.');
         return;
       }
-      setVerified(true);
-      setMessage(
-        'Availability checked. Checkout is not available yet. No sessions have been reserved.',
+      onCheckout(
+        selection.courtId,
+        sportId,
+        matched.map(({ slotId }) => slotId),
       );
     } catch {
-      setVerified(false);
       setMessage('Could not refresh availability. Try again before continuing.');
     } finally {
       setChecking(false);
@@ -282,11 +280,7 @@ export default function SlotSelection({
             <Button onClick={reset} disabled={checking}>
               Clear selection
             </Button>
-            <Button
-              variant="contained"
-              onClick={() => void checkSelection()}
-              disabled={checking || verified}
-            >
+            <Button variant="contained" onClick={() => void checkSelection()} disabled={checking}>
               {checking ? 'Checking availability…' : 'Continue to checkout'}
             </Button>
           </div>

@@ -21,6 +21,7 @@ import BackendStatus from './BackendStatus';
 import AuthPage from '../auth/AuthPage';
 import { session, useSession } from '../auth/session';
 import DiscoveryPage from '../discovery/DiscoveryPage';
+import { BookingDetailsPage, BookingHistoryPage, CheckoutPage } from '../booking/BookingPages';
 
 const VenueDashboard = lazy(() => import('../venue/VenueDashboard'));
 const VenueDetailsPage = lazy(() => import('../discovery/VenueDetailsPage'));
@@ -56,7 +57,7 @@ const sections = [
     path: '/bookings',
     label: 'Bookings',
     description: 'View reservations and follow booking activity.',
-    emptyMessage: 'Reservations will appear here when the booking API is connected.',
+    emptyMessage: 'You have no bookings yet.',
     icon: CalendarMonthOutlined,
   },
 ];
@@ -68,6 +69,7 @@ const navigation = [
 ];
 
 const accountPages = new Map([
+  ['/checkout', 'Checkout'],
   ['/account', 'Account'],
   ['/login', 'Sign in'],
   ['/register', 'Create account'],
@@ -77,8 +79,12 @@ const accountPages = new Map([
 
 function RequireSession() {
   const { profile } = useSession();
-  const { pathname } = useLocation();
-  return profile ? <Outlet /> : <Navigate to="/login" state={{ from: pathname }} replace />;
+  const { pathname, search } = useLocation();
+  return profile ? (
+    <Outlet />
+  ) : (
+    <Navigate to="/login" state={{ from: pathname + search }} replace />
+  );
 }
 
 function Account() {
@@ -217,7 +223,11 @@ export default function App() {
   const pageTitle =
     currentPage?.label ??
     accountPages.get(normalizedPath) ??
-    (normalizedPath.startsWith('/discover/venues/') ? 'Venue details' : 'Page not found');
+    (normalizedPath.startsWith('/discover/venues/')
+      ? 'Venue details'
+      : normalizedPath.startsWith('/bookings/')
+        ? 'Booking status'
+        : 'Page not found');
 
   useEffect(() => {
     document.title = `${pageTitle} | PlaySlot`;
@@ -293,6 +303,8 @@ export default function App() {
             <Route element={<RequireSession />}>
               <Route path="/workspace" element={<Overview />} />
               <Route path="/account" element={<Account />} />
+              <Route path="/checkout" element={<CheckoutPage />} />
+              <Route path="/bookings/:bookingId" element={<BookingDetailsPage />} />
               {sections.map((section) => (
                 <Route
                   key={section.path}
@@ -302,6 +314,8 @@ export default function App() {
                       <Suspense fallback={<p role="status">Loading venue management…</p>}>
                         <VenueDashboard />
                       </Suspense>
+                    ) : section.path === '/bookings' ? (
+                      <BookingHistoryPage />
                     ) : (
                       <SectionPage section={section} />
                     )

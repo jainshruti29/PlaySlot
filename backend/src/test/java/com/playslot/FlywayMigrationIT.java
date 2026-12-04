@@ -1215,7 +1215,7 @@ class FlywayMigrationIT {
         assertThat(jdbc.queryForList("""
             SELECT version FROM flyway.flyway_schema_history
             WHERE success AND version IS NOT NULL ORDER BY installed_rank
-            """, String.class)).startsWith("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25", "26");
+            """, String.class)).startsWith("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27");
         assertThat(jdbc.queryForList("""
             SELECT extname FROM pg_extension WHERE extname IN ('postgis', 'btree_gist')
             """, String.class)).containsExactlyInAnyOrder("postgis", "btree_gist");
@@ -2167,6 +2167,50 @@ class FlywayMigrationIT {
             Thread.sleep(100);
         } while (System.nanoTime() < deadline);
         throw new AssertionError("Both schedule requests should wait on the same court gate");
+    }
+
+    @Test
+    void customerCheckoutQuotesServerPricesAndCreatesOneOwnedReservation() throws Exception {
+        try (var client = HttpClient.newHttpClient()) {
+            var customer = registerAndLogin(client);
+            var competitor = registerAndLogin(client);
+            var fixture = bookingReadFixture(customer.userId());
+            jdbc.update("""
+                INSERT INTO pricing.court_rate_revisions
+                    (id, court_id, sport_id, effective_from, duration_minutes, base_paise)
+                VALUES (?, ?, ?, current_date, 60, 45025)
+                """, UUID.randomUUID(), fixture.court(), fixture.sport());
+            String selection = """
+                {"courtId":"%s","sportId":"%s","slotIds":["%s","%s"]}
+                """.formatted(fixture.court(), fixture.sport(), fixture.slots().get(0), fixture.slots().get(1));
+            String quoteRoute = "/api/v1/booking-quotes";
+            var quote = venueCommand(client, quoteRoute, customer.access(), "quote", selection);
+            assertThat(quote.statusCode()).isEqualTo(201);
+            assertThat(JsonPath.<Integer>read(quote.body(), "$.amountPaise")).isEqualTo(90050);
+            assertThat(JsonPath.<List<Integer>>read(quote.body(), "$.lines[*].amountPaise"))
+                .containsExactly(45025, 45025);
+            assertThat(venueCommand(client, quoteRoute, customer.access(), "quote", selection).body()).isEqualTo(quote.body());
+            var rivalQuote = venueCommand(client, quoteRoute, competitor.access(), "quote", selection);
+            assertThat(rivalQuote.statusCode()).isEqualTo(201);
+
+            String id = JsonPath.read(quote.body(), "$.quoteId");
+            String request = "{\"quoteId\":\"" + id + "\"}";
+            String bookings = "/api/v1/bookings";
+            assertThat(venueCommand(client, bookings, competitor.access(), "hold", request).statusCode()).isEqualTo(404);
+            var booked = venueCommand(client, bookings, customer.access(), "hold", request);
+            assertThat(booked.statusCode()).isEqualTo(201);
+            assertThat(JsonPath.<String>read(booked.body(), "$.status")).isEqualTo("PENDING_PAYMENT");
+            assertThat(JsonPath.<String>read(booked.body(), "$.holdExpiresAt")).endsWith("Z");
+            assertThat(venueCommand(client, bookings, customer.access(), "hold", request).body()).isEqualTo(booked.body());
+
+            String rivalId = JsonPath.read(rivalQuote.body(), "$.quoteId");
+            var conflict = venueCommand(client, bookings, competitor.access(), "rival",
+                "{\"quoteId\":\"" + rivalId + "\"}");
+            assertThat(conflict.statusCode()).isEqualTo(409);
+            assertThat(JsonPath.<String>read(conflict.body(), "$.code")).isEqualTo("SLOT_UNAVAILABLE");
+            String bookingId = JsonPath.read(booked.body(), "$.bookingId");
+            assertThat(call(client, "GET", bookings + "/" + bookingId, customer.access()).statusCode()).isEqualTo(200);
+        }
     }
 
     @Test
