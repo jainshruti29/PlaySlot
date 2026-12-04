@@ -30,7 +30,7 @@ class ReserveCourtSlots implements ReserveSlots {
     private final Duration holdDuration;
 
     ReserveCourtSlots(CourtInventoryGates gates, ReservationSlots slots, ReservationStore store,
-                      @Value("${playslot.booking.hold-duration:PT5M}") Duration holdDuration) {
+                      @Value("${playslot.booking.hold-duration}") Duration holdDuration) {
         if (holdDuration.compareTo(Duration.ofMillis(1)) < 0) {
             throw new IllegalArgumentException("Booking hold duration must be at least one millisecond");
         }

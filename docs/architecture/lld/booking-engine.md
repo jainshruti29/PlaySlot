@@ -179,3 +179,23 @@ five minutes) by the first slot start. Overlapping expired holds are released
 within the transaction. A single interval claim covers all items, and the
 database exclusion constraint rejects overlaps across claim types and sports.
 A rejected reservation rolls back the booking, items, hold and receipt together.
+
+
+## Temporary holds and checkout (PS-064)
+
+Set `PLAYSLOT_BOOKING_HOLD_DURATION` to an ISO-8601 duration such as `PT5M`.
+The pending booking stores a deadline calculated from PostgreSQL time and
+capped at the first slot start. Changing the setting affects new holds.
+
+The internal `FindActiveHold` operation scopes checkout to the authenticated
+customer and returns the stored amount, currency and deadline while the
+booking is pending and its claim is live. PostgreSQL time determines expiration
+even if the booking still says pending. A retry of the original reservation
+can replay its historical receipt, so checkout should use the current hold read.
+
+Flyway V23 requires online bookings to start pending payment. When a verified
+payment consumer later sets a booking to confirmed, PostgreSQL checks the
+persisted hold and rejects the transition at or after its deadline. The payment
+consumer should acquire the physical court gate first and convert the existing
+claim in the same transaction. A late capture must follow the reconciliation
+flow in ADR 0003.

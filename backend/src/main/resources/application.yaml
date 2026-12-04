@@ -36,6 +36,8 @@ spring:
       mode: never
 
 playslot:
+  booking:
+    hold-duration: "${PLAYSLOT_BOOKING_HOLD_DURATION:PT5M}"
   slots:
     cache:
       enabled: "${PLAYSLOT_SLOT_CACHE_ENABLED:false}"

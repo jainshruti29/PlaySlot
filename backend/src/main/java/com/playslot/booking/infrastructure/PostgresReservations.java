@@ -5,8 +5,10 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
+import com.playslot.booking.application.port.in.FindActiveHold.ActiveHold;
 import com.playslot.booking.application.port.in.ReserveSlots.Failure;
 import com.playslot.booking.application.port.in.ReserveSlots.Hold;
 import com.playslot.booking.application.port.in.ReserveSlots.Quote;
@@ -27,6 +29,23 @@ class PostgresReservations implements ReservationStore {
 
     PostgresReservations(JdbcTemplate jdbc) {
         this.jdbc = jdbc;
+    }
+
+    @Override
+    public Optional<CustomerHold> customerHold(UUID customerId, UUID bookingId) {
+        return jdbc.query("""
+            SELECT b.id, b.total_paise, b.currency, h.expires_at, b.status,
+                c.kind = 'HELD' AND c.released_at IS NULL AS active_claim,
+                h.expires_at <= clock_timestamp() AS expired
+            FROM booking.bookings b
+            JOIN booking.slot_holds h ON h.booking_id = b.id
+            JOIN booking.court_claims c ON c.id = h.claim_id
+            WHERE b.id = ? AND b.customer_user_id = ? AND b.channel = 'CUSTOMER'
+            """, (row, index) -> new CustomerHold(
+                new ActiveHold(row.getObject("id", UUID.class), row.getLong("total_paise"),
+                    row.getString("currency"), row.getObject("expires_at", OffsetDateTime.class).toInstant()),
+                row.getString("status"), row.getBoolean("active_claim"), row.getBoolean("expired")),
+            bookingId, customerId).stream().findFirst();
     }
 
     @Override

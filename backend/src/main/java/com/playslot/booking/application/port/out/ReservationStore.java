@@ -2,8 +2,10 @@ package com.playslot.booking.application.port.out;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
+import com.playslot.booking.application.port.in.FindActiveHold.ActiveHold;
 import com.playslot.booking.application.port.in.ReserveSlots.Hold;
 import com.playslot.booking.application.port.in.ReserveSlots.Quote;
 
@@ -12,6 +14,10 @@ public interface ReservationStore {
     record Receipt(byte[] hash, Hold hold) {}
 
     record Line(UUID slotId, Instant start, Instant end, long amountPaise, UUID pricingRevisionId) {}
+
+    record CustomerHold(ActiveHold details, String status, boolean activeClaim, boolean expired) {}
+
+    Optional<CustomerHold> customerHold(UUID customerId, UUID bookingId);
 
     Receipt acquireReceipt(UUID customerId, String key, byte[] hash);
 

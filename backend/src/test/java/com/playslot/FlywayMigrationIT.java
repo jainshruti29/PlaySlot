@@ -28,6 +28,7 @@ import javax.sql.DataSource;
 import com.jayway.jsonpath.JsonPath;
 import com.playslot.availability.application.port.in.GenerateSlots;
 import com.playslot.availability.infrastructure.PostgresSlotGenerationLock;
+import com.playslot.booking.application.port.in.FindActiveHold;
 import com.playslot.booking.application.port.in.ReserveSlots;
 import com.playslot.pricing.application.port.in.PricingRules;
 import com.playslot.catalog.infrastructure.persistence.AmenityEntity;
@@ -84,7 +85,10 @@ import com.playslot.identity.application.port.in.ManageAccountProfile;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = "server.address=127.0.0.1")
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
+    "server.address=127.0.0.1",
+    "playslot.booking.hold-duration=PT90S"
+})
 @Import(FlywayMigrationIT.AuthorizationTestEndpoints.class)
 class FlywayMigrationIT {
 
@@ -155,6 +159,7 @@ class FlywayMigrationIT {
     @Autowired private SecretKey signingKey;
     @Autowired private OwnershipFixtures ownership;
     @Autowired private ReserveSlots reservations;
+    @Autowired private FindActiveHold activeHolds;
     @LocalServerPort private int port;
 
     @Test
@@ -1200,7 +1205,7 @@ class FlywayMigrationIT {
         assertThat(jdbc.queryForList("""
             SELECT version FROM flyway.flyway_schema_history
             WHERE success AND version IS NOT NULL ORDER BY installed_rank
-            """, String.class)).startsWith("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22");
+            """, String.class)).startsWith("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23");
         assertThat(jdbc.queryForList("""
             SELECT extname FROM pg_extension WHERE extname IN ('postgis', 'btree_gist')
             """, String.class)).containsExactlyInAnyOrder("postgis", "btree_gist");
@@ -2210,7 +2215,29 @@ class FlywayMigrationIT {
     }
 
     @Test
-    void expiredHoldIsReleasedInTheSameTransactionAsItsReplacement() {
+    void checkoutReadsOnlyAnOwnedLiveHoldAndUsesConfiguredDuration() {
+        var fixture = reservationFixture();
+        var hold = reservations.reserve(fixture.actor(), "checkout",
+            reservationQuote(fixture, fixture.slots().getFirst()));
+        assertThat(activeHolds.find(fixture.actor(), hold.bookingId()))
+            .isEqualTo(new FindActiveHold.ActiveHold(hold.bookingId(), 1500, "INR", hold.expiresAt()));
+        assertThat(jdbc.queryForObject("""
+            SELECT extract(epoch FROM expires_at - created_at)::integer
+            FROM booking.slot_holds WHERE booking_id = ?
+            """, Integer.class, hold.bookingId())).isEqualTo(90);
+        UUID otherCustomer = createUser(UUID.randomUUID() + "@example.test").id();
+        assertThatThrownBy(() -> activeHolds.find(otherCustomer, hold.bookingId()))
+            .isInstanceOfSatisfying(FindActiveHold.Rejected.class, error ->
+                assertThat(error.failure()).isEqualTo(FindActiveHold.Failure.NOT_FOUND));
+
+        new TransactionTemplate(transactions).executeWithoutResult(transaction -> confirmBookingHold(hold.bookingId()));
+        assertThatThrownBy(() -> activeHolds.find(fixture.actor(), hold.bookingId()))
+            .isInstanceOfSatisfying(FindActiveHold.Rejected.class, error ->
+                assertThat(error.failure()).isEqualTo(FindActiveHold.Failure.NOT_PAYABLE));
+    }
+
+    @Test
+    void expiredHoldCannotBeConfirmedBeforeOrAfterItsReplacement() {
         var fixture = reservationFixture();
         UUID slot = fixture.slots().getFirst();
         UUID expired = UUID.randomUUID();
@@ -2242,12 +2269,34 @@ class FlywayMigrationIT {
                 """, expired, claim);
         });
 
+        assertThatThrownBy(() -> activeHolds.find(fixture.actor(), expired))
+            .isInstanceOfSatisfying(FindActiveHold.Rejected.class, error ->
+                assertThat(error.failure()).isEqualTo(FindActiveHold.Failure.EXPIRED));
+        rejectedWith("23514", () -> new TransactionTemplate(transactions)
+            .executeWithoutResult(transaction -> confirmBookingHold(expired)));
+        assertThat(jdbc.queryForObject("SELECT kind FROM booking.court_claims WHERE id = ?", String.class, claim))
+            .isEqualTo("HELD");
         var replacement = reservations.reserve(fixture.actor(), "replace", reservationQuote(fixture, slot));
+        rejectedWith("23514", () -> jdbc.update("""
+            UPDATE booking.bookings SET status = 'CONFIRMED', confirmed_at = now(), updated_at = now()
+            WHERE id = ?
+            """, expired));
         assertThat(jdbc.queryForObject("SELECT status FROM booking.bookings WHERE id = ?", String.class, expired))
             .isEqualTo("EXPIRED");
         assertThat(jdbc.queryForList("""
             SELECT booking_id FROM booking.court_claims WHERE court_id = ? AND released_at IS NULL
             """, UUID.class, fixture.court())).containsExactly(replacement.bookingId());
+    }
+
+    private void confirmBookingHold(UUID bookingId) {
+        jdbc.update("""
+            UPDATE booking.court_claims SET kind = 'BOOKED', hold_expires_at = NULL
+            WHERE booking_id = ?
+            """, bookingId);
+        jdbc.update("""
+            UPDATE booking.bookings SET status = 'CONFIRMED', confirmed_at = now(), updated_at = now()
+            WHERE id = ?
+            """, bookingId);
     }
 
     private Object reserveAfter(CountDownLatch start, ReserveSlots.Quote quote) throws InterruptedException {
