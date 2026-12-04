@@ -1554,6 +1554,30 @@ paths:
         "503":
           $ref: "#/components/responses/Unavailable"
   "/bookings":
+    get:
+      tags: ["Bookings"]
+      operationId: "listMyBookings"
+      description: "Customer booking history ordered newest first."
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/PageSize"
+      responses:
+        "200":
+          description: "A page of the authenticated customer's bookings."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/BookingPage"
+              example:
+                items: []
+                nextCursor: null
+                asOf: "2027-01-02T09:00:00Z"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/InvalidAccessToken"
+        "403":
+          $ref: "#/components/responses/Forbidden"
     post:
       tags: ["Bookings"]
       operationId: "createBooking"
@@ -1689,7 +1713,7 @@ paths:
     get:
       tags: ["Bookings"]
       operationId: "getBooking"
-      description: "Read a booking as its customer owner, an authorized member of its venue, or a platform administrator."
+      description: "Read a booking belonging to the authenticated customer."
       parameters:
         - $ref: "#/components/parameters/BookingId"
       responses:
@@ -1720,6 +1744,51 @@ paths:
           $ref: "#/components/responses/NotFound"
         "503":
           $ref: "#/components/responses/Unavailable"
+  "/partner/venues/{venueId}/reservations":
+    get:
+      tags: ["Bookings"]
+      operationId: "listVenueReservations"
+      description: "Read reservations for a venue as an active owner, manager or operator with the partner role."
+      parameters:
+        - $ref: "#/components/parameters/VenueId"
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/PageSize"
+      responses:
+        "200":
+          description: "A page of reservations for the venue."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/BookingPage"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/InvalidAccessToken"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  "/partner/venues/{venueId}/reservations/{bookingId}":
+    get:
+      tags: ["Bookings"]
+      operationId: "getVenueReservation"
+      description: "Read a reservation belonging to the specified venue with active venue membership."
+      parameters:
+        - $ref: "#/components/parameters/VenueId"
+        - $ref: "#/components/parameters/BookingId"
+      responses:
+        "200":
+          description: "Scoped booking details."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Booking"
+        "401":
+          $ref: "#/components/responses/InvalidAccessToken"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   "/bookings/{bookingId}/cancellations":
     post:
       tags: ["Bookings"]
@@ -2896,6 +2965,23 @@ components:
         currency:
           type: "string"
           const: "INR"
+      additionalProperties: false
+    BookingPage:
+      type: "object"
+      required: ["items", "nextCursor", "asOf"]
+      properties:
+        items:
+          type: "array"
+          items:
+            $ref: "#/components/schemas/Booking"
+          maxItems: 100
+        nextCursor:
+          type: ["string", "null"]
+          description: "Opaque continuation token scoped to the caller and list. Null marks the last page."
+        asOf:
+          type: "string"
+          format: "date-time"
+          pattern: "Z$"
       additionalProperties: false
     CancellationRequest:
       type: "object"

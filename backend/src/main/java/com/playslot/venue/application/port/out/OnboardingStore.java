@@ -10,6 +10,8 @@ public interface OnboardingStore {
     void decideApplication(UUID userId, UUID reviewer, String status);
     boolean reviewer(UUID userId);
     Optional<String> membership(UUID venueId, UUID userId);
+
+    Optional<String> currentMembership(UUID venueId, UUID userId);
     List<UUID> venuesFor(UUID userId);
     void addOwner(UUID venueId, UUID userId);
     void audit(UUID actor, UUID applicant, UUID venue, String action, String reason);

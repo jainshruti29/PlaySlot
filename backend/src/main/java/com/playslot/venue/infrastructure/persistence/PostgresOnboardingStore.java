@@ -46,10 +46,19 @@ class PostgresOnboardingStore implements OnboardingStore {
 
     @Override
     public Optional<String> membership(UUID venueId, UUID userId) {
+        return membership(venueId, userId, " FOR SHARE");
+    }
+
+    @Override
+    public Optional<String> currentMembership(UUID venueId, UUID userId) {
+        return membership(venueId, userId, "");
+    }
+
+    private Optional<String> membership(UUID venueId, UUID userId, String lockClause) {
         return jdbc.query("""
             SELECT venue_role FROM venue.venue_memberships
-            WHERE venue_id = ? AND user_id = ? AND revoked_at IS NULL FOR SHARE
-            """, (row, index) -> row.getString(1), venueId, userId).stream().findFirst();
+            WHERE venue_id = ? AND user_id = ? AND revoked_at IS NULL
+            """ + lockClause, (row, index) -> row.getString(1), venueId, userId).stream().findFirst();
     }
 
     @Override

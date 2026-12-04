@@ -198,7 +198,8 @@ class FlywayMigrationIT {
             assertForbidden(call(client, "POST", payment, customer.access()));
             assertForbidden(call(client, "POST", courts, owner.access()));
             ownership.assign(venue, owner.userId());
-            jdbc.update("UPDATE identity.user_roles SET revoked_at = now(), updated_at = now() "
+            jdbc.update("UPDATE identity.user_roles SET revoked_at = greatest(updated_at, now()), "
+                + "updated_at = greatest(updated_at, now()) "
                 + "WHERE user_id = ? AND role_code = 'PARTNER'", owner.userId());
             assertForbidden(call(client, "POST", courts, owner.access()));
         }
@@ -291,7 +292,11 @@ class FlywayMigrationIT {
             assertThat(userId).isEqualTo(pair.userId().toString());
             List<String> roles = JsonPath.read(profile.body(), "$.platformRoles");
             assertThat(roles).containsExactly("CUSTOMER");
-            jdbc.update("UPDATE identity.user_roles SET revoked_at = now(), updated_at = now() WHERE user_id = ?",
+            jdbc.update("""
+                UPDATE identity.user_roles
+                SET revoked_at = greatest(updated_at, now()), updated_at = greatest(updated_at, now())
+                WHERE user_id = ?
+                """,
                 pair.userId());
             var afterRevocation = me(client, pair.access());
             assertThat(afterRevocation.statusCode()).isEqualTo(200);
@@ -1210,7 +1215,7 @@ class FlywayMigrationIT {
         assertThat(jdbc.queryForList("""
             SELECT version FROM flyway.flyway_schema_history
             WHERE success AND version IS NOT NULL ORDER BY installed_rank
-            """, String.class)).startsWith("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24");
+            """, String.class)).startsWith("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25");
         assertThat(jdbc.queryForList("""
             SELECT extname FROM pg_extension WHERE extname IN ('postgis', 'btree_gist')
             """, String.class)).containsExactlyInAnyOrder("postgis", "btree_gist");
@@ -2162,6 +2167,89 @@ class FlywayMigrationIT {
             Thread.sleep(100);
         } while (System.nanoTime() < deadline);
         throw new AssertionError("Both schedule requests should wait on the same court gate");
+    }
+
+    @Test
+    void bookingReadsScopeCustomerHistoryAndProtectDetails() throws Exception {
+        try (var client = HttpClient.newHttpClient()) {
+            var customer = registerAndLogin(client);
+            var outsider = registerAndLogin(client);
+            var fixture = bookingReadFixture(customer.userId());
+            var first = reservations.reserve(customer.userId(), "history-first",
+                reservationQuote(fixture, fixture.slots().get(0)));
+            var second = reservations.reserve(customer.userId(), "history-second",
+                reservationQuote(fixture, fixture.slots().get(1)));
+            var outsiderFixture = new ReservationFixture(outsider.userId(), fixture.court(), fixture.sport(), fixture.slots());
+            var another = reservations.reserve(outsider.userId(), "history-other",
+                reservationQuote(outsiderFixture, fixture.slots().get(2)));
+            String path = "/api/v1/bookings";
+
+            var page = call(client, "GET", path + "?limit=1", customer.access());
+            assertThat(page.statusCode()).isEqualTo(200);
+            assertThat(page.headers().firstValue("Cache-Control")).contains("no-store");
+            assertThat(JsonPath.<List<String>>read(page.body(), "$.items[*].bookingId"))
+                .containsExactly(second.bookingId().toString());
+            String cursor = JsonPath.read(page.body(), "$.nextCursor");
+            var next = call(client, "GET", path + "?limit=1&cursor=" + cursor, customer.access());
+            assertThat(next.statusCode()).isEqualTo(200);
+            assertThat(JsonPath.<List<String>>read(next.body(), "$.items[*].bookingId"))
+                .containsExactly(first.bookingId().toString());
+            assertThat(JsonPath.<String>read(next.body(), "$.asOf")).isEqualTo(JsonPath.<String>read(page.body(), "$.asOf"));
+            assertThat(call(client, "GET", path + "?cursor=" + cursor, outsider.access()).statusCode()).isEqualTo(400);
+            assertThat(call(client, "GET", path + "?limit=101", customer.access()).statusCode()).isEqualTo(400);
+            assertThat(call(client, "GET", path + "?cursor=invalid", customer.access()).statusCode()).isEqualTo(400);
+
+            var detail = call(client, "GET", path + "/" + first.bookingId(), customer.access());
+            assertThat(detail.statusCode()).isEqualTo(200);
+            assertThat(JsonPath.<List<String>>read(detail.body(), "$.slotIds"))
+                .containsExactly(fixture.slots().getFirst().toString());
+            assertThat(JsonPath.<Integer>read(detail.body(), "$.totalPaise")).isEqualTo(1500);
+            assertThat(detail.body()).doesNotContain("customerUserId", "createdBy", "quoteId", "requestHash",
+                "cancellationPolicySnapshot", "pricingRevisionId");
+            assertThat(call(client, "GET", path + "/" + another.bookingId(), customer.access()).statusCode()).isEqualTo(404);
+            assertThat(call(client, "GET", path + "/" + first.bookingId(), null).statusCode()).isEqualTo(401);
+        }
+    }
+
+    @Test
+    void partnerReservationsRequireActiveMembershipAndScopeDetailsToTheVenue() throws Exception {
+        try (var client = HttpClient.newHttpClient()) {
+            var customer = registerAndLogin(client);
+            var partner = registerAndLogin(client);
+            replacePlatformRole(partner.userId(), "PARTNER");
+            var fixture = bookingReadFixture(customer.userId());
+            var other = bookingReadFixture(customer.userId());
+            var own = reservations.reserve(customer.userId(), "owner-view-in-scope",
+                reservationQuote(fixture, fixture.slots().getFirst()));
+            var outside = reservations.reserve(customer.userId(), "owner-view-outside",
+                reservationQuote(other, other.slots().getFirst()));
+            UUID venue = jdbc.queryForObject("SELECT venue_id FROM catalog.courts WHERE id = ?", UUID.class, fixture.court());
+            String path = "/api/v1/partner/venues/" + venue + "/reservations";
+
+            assertThat(call(client, "GET", path, customer.access()).statusCode()).isEqualTo(403);
+            assertThat(call(client, "GET", path, partner.access()).statusCode()).isEqualTo(404);
+            jdbc.update("""
+                INSERT INTO venue.venue_memberships (venue_id, user_id, venue_role, created_at, updated_at)
+                VALUES (?, ?, 'OWNER', now(), now())
+                """, venue, partner.userId());
+            var page = call(client, "GET", path, partner.access());
+            assertThat(page.statusCode()).isEqualTo(200);
+            assertThat(JsonPath.<List<String>>read(page.body(), "$.items[*].bookingId"))
+                .containsExactly(own.bookingId().toString());
+            assertThat(call(client, "GET", path + "/" + own.bookingId(), partner.access()).statusCode()).isEqualTo(200);
+            assertThat(call(client, "GET", path + "/" + outside.bookingId(), partner.access()).statusCode()).isEqualTo(404);
+
+            jdbc.update("""
+                UPDATE venue.venue_memberships SET revoked_at = now(), updated_at = now()
+                WHERE user_id = ? AND venue_id = ?
+                """, partner.userId(), venue);
+            assertThat(call(client, "GET", path + "/" + own.bookingId(), partner.access()).statusCode()).isEqualTo(404);
+        }
+    }
+
+    private ReservationFixture bookingReadFixture(UUID actor) {
+        var fixture = reservationFixture();
+        return new ReservationFixture(actor, fixture.court(), fixture.sport(), fixture.slots());
     }
 
     @ParameterizedTest

@@ -237,3 +237,25 @@ deadline, and a different quote yields `IDEMPOTENCY_MISMATCH`. A rollback remove
 the attempted receipt with the booking writes, so a waiting retry can acquire
 the key. A different key still cannot redeem the same quote again. Use the
 checkout hold read for current status and expiry.
+
+
+## Booking reads (PS-067)
+
+Customers list their bookings at `GET /api/v1/bookings` and read details at
+`GET /api/v1/bookings/{bookingId}`. Partners with active owner, manager or
+operator membership use the venue's `reservations` collection under
+`/api/v1/partner/venues/{venueId}`. A booking detail in that collection must
+belong to the venue in the route. Platform exception access remains a separate
+audited administration workflow.
+
+Lists default to 20 items and accept a limit up to 100. Pagination sorts by
+booking creation time and ID, newest first. The continuation cursor carries the
+first page's timestamp and is scoped to the caller and collection. Authorization
+and query scope are reapplied on every request. Out-of-scope resources return
+404, and private responses use `Cache-Control: no-store`.
+
+The same allowlisted DTO serves both roles. It contains booking and inventory
+identifiers, session and hold times, status, venue timezone and exact total
+paise. It omits customer contact data, provider data, policy snapshots and
+internal request metadata. Venue withdrawal leaves historical reservations
+accessible to their authorized readers.

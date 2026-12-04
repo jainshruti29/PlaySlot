@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.stream.Stream;
 
+import com.playslot.booking.application.port.in.ReadBookings;
 import com.playslot.shared.api.ApiProblemException;
 import com.playslot.venue.application.port.in.OwnerOnboarding;
 import org.slf4j.Logger;
@@ -41,6 +42,12 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
     @ExceptionHandler(ApiProblemException.class)
     ResponseEntity<Object> handleApiProblem(ApiProblemException exception, WebRequest request) {
         return handleExceptionInternal(exception, null, HttpHeaders.EMPTY, exception.status(), request);
+    }
+
+    @ExceptionHandler(ReadBookings.Missing.class)
+    ResponseEntity<Object> handleBookingMissing(WebRequest request) {
+        return handleApiProblem(new ApiProblemException(HttpStatus.NOT_FOUND, "RESOURCE_NOT_FOUND",
+            "The resource was not found."), request);
     }
 
     @ExceptionHandler(OwnerOnboarding.Rejected.class)

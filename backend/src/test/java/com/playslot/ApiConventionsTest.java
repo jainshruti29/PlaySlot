@@ -59,6 +59,9 @@ class ApiConventionsTest {
     private com.playslot.booking.application.port.out.ReservationStore reservationStore;
 
     @org.springframework.test.context.bean.override.mockito.MockitoBean
+    private com.playslot.booking.application.port.out.BookingReadStore bookingReadStore;
+
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
     private com.playslot.pricing.application.port.out.CourtRates courtRates;
 
     @org.springframework.test.context.bean.override.mockito.MockitoBean
