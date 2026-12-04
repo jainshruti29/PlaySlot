@@ -28,6 +28,7 @@ import javax.sql.DataSource;
 import com.jayway.jsonpath.JsonPath;
 import com.playslot.availability.application.port.in.GenerateSlots;
 import com.playslot.availability.infrastructure.PostgresSlotGenerationLock;
+import com.playslot.booking.application.port.in.ReserveSlots;
 import com.playslot.pricing.application.port.in.PricingRules;
 import com.playslot.catalog.infrastructure.persistence.AmenityEntity;
 import com.playslot.catalog.infrastructure.persistence.VenueAmenityEntity;
@@ -153,6 +154,7 @@ class FlywayMigrationIT {
     @Autowired private PasswordEncoder passwords;
     @Autowired private SecretKey signingKey;
     @Autowired private OwnershipFixtures ownership;
+    @Autowired private ReserveSlots reservations;
     @LocalServerPort private int port;
 
     @Test
@@ -2151,6 +2153,143 @@ class FlywayMigrationIT {
         } while (System.nanoTime() < deadline);
         throw new AssertionError("Both schedule requests should wait on the same court gate");
     }
+
+    @Test
+    void concurrentOverlappingReservationsCommitExactlyOneWholeSelection() throws Exception {
+        var fixture = reservationFixture();
+        var first = reservationQuote(fixture, fixture.slots().get(1), fixture.slots().get(0));
+        var second = reservationQuote(fixture, fixture.slots().get(2), fixture.slots().get(1));
+        var start = new CountDownLatch(1);
+        try (var workers = Executors.newFixedThreadPool(2)) {
+            var a = workers.submit(() -> reserveAfter(start, first));
+            var b = workers.submit(() -> reserveAfter(start, second));
+            start.countDown();
+            assertThat(List.of(a.get(20, TimeUnit.SECONDS), b.get(20, TimeUnit.SECONDS)))
+                .anyMatch(ReserveSlots.Hold.class::isInstance)
+                .anyMatch(ReserveSlots.Failure.SLOT_UNAVAILABLE::equals);
+        }
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM booking.bookings WHERE court_id = ?",
+            Integer.class, fixture.court())).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM booking.booking_items WHERE court_id = ?",
+            Integer.class, fixture.court())).isEqualTo(2);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM booking.court_claims WHERE court_id = ?",
+            Integer.class, fixture.court())).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM booking.idempotency_records WHERE actor_id = ?",
+            Integer.class, fixture.actor())).isEqualTo(1);
+    }
+
+    @Test
+    void blockedSlotRollsBackWholeSelectionAndAllowsSameKeyAfterRelease() {
+        var fixture = reservationFixture();
+        UUID covered = fixture.slots().get(1);
+        UUID claim = UUID.randomUUID();
+        jdbc.update("""
+            INSERT INTO booking.court_claims (id, court_id, kind, starts_at, ends_at)
+            SELECT ?, court_id, 'MAINTENANCE', starts_at, ends_at FROM availability.slots WHERE id = ?
+            """, claim, covered);
+        var quote = reservationQuote(fixture, fixture.slots().get(0), covered);
+        assertThatThrownBy(() -> reservations.reserve(fixture.actor(), "retry", quote))
+            .isInstanceOfSatisfying(ReserveSlots.Rejected.class, error ->
+                assertThat(error.failure()).isEqualTo(ReserveSlots.Failure.SLOT_UNAVAILABLE));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM booking.bookings WHERE court_id = ?",
+            Integer.class, fixture.court())).isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM booking.booking_items WHERE court_id = ?",
+            Integer.class, fixture.court())).isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM booking.idempotency_records WHERE actor_id = ?",
+            Integer.class, fixture.actor())).isZero();
+
+        jdbc.update("UPDATE booking.court_claims SET released_at = now() WHERE id = ?", claim);
+        var hold = reservations.reserve(fixture.actor(), "retry", quote);
+        assertThat(reservations.reserve(fixture.actor(), "retry", quote)).isEqualTo(hold);
+        assertThat(jdbc.queryForList("""
+            SELECT slot_id FROM booking.booking_items WHERE booking_id = ? ORDER BY item_no
+            """, UUID.class, hold.bookingId())).containsExactly(fixture.slots().get(0), covered);
+        var adjacent = reservationQuote(fixture, fixture.slots().get(2));
+        assertThat(reservations.reserve(fixture.actor(), "adjacent", adjacent).bookingId())
+            .isNotEqualTo(hold.bookingId());
+    }
+
+    @Test
+    void expiredHoldIsReleasedInTheSameTransactionAsItsReplacement() {
+        var fixture = reservationFixture();
+        UUID slot = fixture.slots().getFirst();
+        UUID expired = UUID.randomUUID();
+        UUID claim = UUID.randomUUID();
+        new TransactionTemplate(transactions).executeWithoutResult(transaction -> {
+            jdbc.update("""
+                INSERT INTO booking.bookings (id, court_id, sport_id, customer_user_id, created_by, quote_id,
+                    channel, status, starts_at, ends_at, total_paise, cancellation_policy_snapshot,
+                    created_at, updated_at)
+                SELECT ?, court_id, ?, ?, ?, ?, 'CUSTOMER', 'PENDING_PAYMENT', starts_at, ends_at, 1500,
+                    '{"version":1}', now() - interval '10 minutes', now() - interval '10 minutes'
+                FROM availability.slots WHERE id = ?
+                """, expired, fixture.sport(), fixture.actor(), fixture.actor(), UUID.randomUUID(), slot);
+            jdbc.update("""
+                INSERT INTO booking.booking_items (booking_id, court_id, item_no, slot_id, starts_at, ends_at,
+                    amount_paise)
+                SELECT ?, court_id, 1, id, starts_at, ends_at, 1500 FROM availability.slots WHERE id = ?
+                """, expired, slot);
+            jdbc.update("""
+                INSERT INTO booking.court_claims (id, court_id, kind, starts_at, ends_at, hold_expires_at,
+                    booking_id, created_at)
+                SELECT ?, court_id, 'HELD', starts_at, ends_at, now() - interval '5 minutes',
+                    ?, now() - interval '10 minutes'
+                FROM availability.slots WHERE id = ?
+                """, claim, expired, slot);
+            jdbc.update("""
+                INSERT INTO booking.slot_holds (booking_id, claim_id, expires_at, created_at)
+                VALUES (?, ?, now() - interval '5 minutes', now() - interval '10 minutes')
+                """, expired, claim);
+        });
+
+        var replacement = reservations.reserve(fixture.actor(), "replace", reservationQuote(fixture, slot));
+        assertThat(jdbc.queryForObject("SELECT status FROM booking.bookings WHERE id = ?", String.class, expired))
+            .isEqualTo("EXPIRED");
+        assertThat(jdbc.queryForList("""
+            SELECT booking_id FROM booking.court_claims WHERE court_id = ? AND released_at IS NULL
+            """, UUID.class, fixture.court())).containsExactly(replacement.bookingId());
+    }
+
+    private Object reserveAfter(CountDownLatch start, ReserveSlots.Quote quote) throws InterruptedException {
+        if (!start.await(10, TimeUnit.SECONDS)) {
+            throw new AssertionError("Reservation race did not start");
+        }
+        try {
+            return reservations.reserve(quote.customerId(), quote.id().toString(), quote);
+        } catch (ReserveSlots.Rejected error) {
+            return error.failure();
+        }
+    }
+
+    private ReservationFixture reservationFixture() {
+        UUID actor = createUser(UUID.randomUUID() + "@example.test").id();
+        UUID sport = jdbc.queryForObject("SELECT id FROM catalog.sports WHERE code = 'tennis'", UUID.class);
+        UUID venue = UUID.randomUUID();
+        UUID court = addSearchVenue(venue, 70, "PUBLISHED", "ACTIVE", sport, true);
+        var zone = ZoneId.of("Asia/Kolkata");
+        var date = LocalDate.now(zone).plusDays(3);
+        jdbc.update("UPDATE catalog.venues SET time_zone = ? WHERE id = ?", zone.getId(), venue);
+        jdbc.update("INSERT INTO booking.court_inventory_gates (court_id, created_at) VALUES (?, now())", court);
+        UUID schedule = UUID.randomUUID();
+        jdbc.update("""
+            INSERT INTO catalog.venue_schedules (id, venue_id, revision, effective_from, time_zone)
+            VALUES (?, ?, 1, ?, 'Asia/Kolkata')
+            """, schedule, venue, date.minusDays(1));
+        jdbc.update("""
+            INSERT INTO catalog.schedule_windows (schedule_id, iso_weekday, opens_minute, closes_minute)
+            VALUES (?, ?, 540, 720)
+            """, schedule, date.getDayOfWeek().getValue());
+        assertThat(generator.generate(court, date).activated()).isEqualTo(3);
+        return new ReservationFixture(actor, court, sport, generatedSlotIds(court));
+    }
+
+    private ReserveSlots.Quote reservationQuote(ReservationFixture fixture, UUID... slotIds) {
+        return new ReserveSlots.Quote(UUID.randomUUID(), fixture.actor(), fixture.court(), fixture.sport(),
+            Instant.now().plusSeconds(300), java.util.Arrays.stream(slotIds)
+                .map(id -> new ReserveSlots.Item(id, 1500, null)).toList(), "{\"version\":1}");
+    }
+
+    private record ReservationFixture(UUID actor, UUID court, UUID sport, List<UUID> slots) {}
 
     @Test
     @Transactional

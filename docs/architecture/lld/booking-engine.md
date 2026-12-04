@@ -162,3 +162,20 @@ for the composite foreign key that validates an item's slot identity and interva
 
 The pricing module will own quote lookup and validation when the quote store is
 introduced. V22 reserves each quote ID for a single booking.
+
+## Atomic reservation command (PS-063)
+
+`ReserveSlots` is the internal application entry point for a customer hold.
+Its caller supplies the authenticated customer ID and a quote loaded from
+trusted server-side sources. The command checks quote ownership, expiry and
+single use. The quote store and public endpoint are outside this change.
+
+The transaction first acquires the scoped idempotency record, then locks the
+physical court gate and the selected inventory rows in start-time and ID order.
+It checks active inventory against the current schedule, closures and court sport
+eligibility. All selected slots must be consecutive and on the same court. PostgreSQL
+time bounds the configurable hold (`playslot.booking.hold-duration`, default
+five minutes) by the first slot start. Overlapping expired holds are released
+within the transaction. A single interval claim covers all items, and the
+database exclusion constraint rejects overlaps across claim types and sports.
+A rejected reservation rolls back the booking, items, hold and receipt together.

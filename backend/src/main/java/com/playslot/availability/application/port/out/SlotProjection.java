@@ -15,6 +15,7 @@ public interface SlotProjection {
     int durationMinutes(UUID courtId, LocalDate date);
 
     List<StoredSlot> active(UUID courtId, Instant from, Instant to);
+    List<StoredSlot> selected(UUID courtId, List<UUID> ids);
     List<StoredSlot> activeDay(UUID courtId, Interval day);
 
     Result reconcile(UUID courtId, LocalDate date, Interval day, List<Interval> desired,

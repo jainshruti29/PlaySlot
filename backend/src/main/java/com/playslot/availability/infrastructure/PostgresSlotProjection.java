@@ -6,12 +6,14 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import com.playslot.availability.application.port.in.GenerateSlots.Result;
 import com.playslot.availability.application.port.out.SlotProjection;
 import com.playslot.availability.domain.SlotGrid.Interval;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Propagation;
@@ -22,10 +24,12 @@ import org.springframework.transaction.annotation.Transactional;
 class PostgresSlotProjection implements SlotProjection {
 
     private final JdbcTemplate jdbc;
+    private final NamedParameterJdbcTemplate namedJdbc;
     private final ObjectProvider<RedisSlotDayCache> cache;
 
     PostgresSlotProjection(JdbcTemplate jdbc, ObjectProvider<RedisSlotDayCache> cache) {
         this.jdbc = jdbc;
+        this.namedJdbc = new NamedParameterJdbcTemplate(jdbc);
         this.cache = cache;
     }
 
@@ -49,6 +53,19 @@ class PostgresSlotProjection implements SlotProjection {
             """, (row, index) -> new StoredSlot(row.getObject(1, UUID.class),
                 new Interval(row.getObject(2, OffsetDateTime.class).toInstant(),
                     row.getObject(3, OffsetDateTime.class).toInstant())), courtId, utc(from), utc(to));
+    }
+
+    @Override
+    public List<StoredSlot> selected(UUID courtId, List<UUID> ids) {
+        return namedJdbc.query("""
+            SELECT id, starts_at, ends_at FROM availability.slots
+            WHERE court_id = :court AND status = 'ACTIVE' AND id IN (:ids)
+            ORDER BY starts_at, id
+            FOR UPDATE
+            """, Map.of("court", courtId, "ids", ids), (row, index) ->
+            new StoredSlot(row.getObject(1, UUID.class),
+                new Interval(row.getObject(2, OffsetDateTime.class).toInstant(),
+                    row.getObject(3, OffsetDateTime.class).toInstant())));
     }
 
     @Override
