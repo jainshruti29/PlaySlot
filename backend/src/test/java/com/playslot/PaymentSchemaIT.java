@@ -1,0 +1,279 @@
+package com.playslot;
+
+import java.sql.SQLException;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.postgresql.PostgreSQLContainer;
+import org.testcontainers.utility.DockerImageName;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+@SpringBootTest(properties = "playslot.booking.expiry.enabled=false")
+@Testcontainers
+class PaymentSchemaIT {
+
+    @Container
+    static final PostgreSQLContainer DATABASE = new PostgreSQLContainer(
+        DockerImageName.parse("postgis/postgis:17-3.5").asCompatibleSubstituteFor("postgres"));
+
+    @DynamicPropertySource
+    static void database(DynamicPropertyRegistry properties) {
+        TestSigningKey.configure(properties);
+        properties.add("spring.datasource.url", DATABASE::getJdbcUrl);
+        properties.add("spring.datasource.username", DATABASE::getUsername);
+        properties.add("spring.datasource.password", DATABASE::getPassword);
+    }
+
+    @Autowired private JdbcTemplate jdbc;
+    @Autowired private PlatformTransactionManager transactions;
+
+    @Test
+    void recordsMultipleAttemptsAndRefundsWithScopedProviderIdentifiers() {
+        var first = order();
+        var second = order();
+        event(first.account(), "evt_shared", new byte[32]);
+        event(second.account(), "evt_shared", new byte[32]);
+        UUID captured = capture(first, "pay_shared");
+        UUID otherCapture = capture(second, "pay_shared");
+        jdbc.update("""
+            INSERT INTO payment.payment_attempts
+                (id, order_id, provider_account_id, provider_payment_id, amount_paise, currency, status, observed_at)
+            VALUES (?, ?, ?, 'pay_failed', 1500, 'INR', 'FAILED', now())
+            """, UUID.randomUUID(), first.id(), first.account());
+        refund(first, captured, UUID.randomUUID(), UUID.randomUUID(), "rfnd_shared", 500, "INR", 1500);
+        refund(second, otherCapture, UUID.randomUUID(), UUID.randomUUID(), "rfnd_shared", 1500, "INR", 1500);
+
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM payment.payment_attempts WHERE order_id = ?",
+            Integer.class, first.id())).isEqualTo(2);
+        assertThat(jdbc.queryForObject("""
+            SELECT count(*) FROM payment.payment_events WHERE provider_event_id = 'evt_shared'
+            """, Integer.class)).isEqualTo(2);
+        assertThat(jdbc.queryForObject("""
+            SELECT count(*) FROM information_schema.columns
+            WHERE table_schema = 'payment'
+              AND (column_name ~ '(card|cvv|cvc|payload|signature)' OR column_name = 'pan')
+            """, Integer.class)).isZero();
+    }
+
+    @Test
+    void simultaneousDeliveryKeepsOneReceiptWithoutOverwritingEvidence() throws Exception {
+        UUID account = account();
+        String eventId = "evt_simultaneous";
+        var ready = new CountDownLatch(2);
+        var start = new CountDownLatch(1);
+        try (var workers = Executors.newFixedThreadPool(2)) {
+            var first = workers.submit(() -> concurrentEvent(account, eventId, ready, start));
+            var second = workers.submit(() -> concurrentEvent(account, eventId, ready, start));
+            boolean bothReady = ready.await(20, TimeUnit.SECONDS);
+            start.countDown();
+            assertThat(bothReady).isTrue();
+            assertThat(List.of(first.get(30, TimeUnit.SECONDS), second.get(30, TimeUnit.SECONDS)))
+                .containsExactlyInAnyOrder(0, 1);
+        }
+
+        byte[] differentDigest = new byte[32];
+        differentDigest[0] = 1;
+        assertThat(event(account, eventId, differentDigest)).isZero();
+        assertThat(jdbc.queryForObject("""
+            SELECT body_sha256 FROM payment.payment_events WHERE provider_account_id = ? AND provider_event_id = ?
+            """, byte[].class, account, eventId)).isEqualTo(new byte[32]);
+        rejected("23514", () -> jdbc.update("""
+            UPDATE payment.payment_events SET body_sha256 = ? WHERE provider_account_id = ? AND provider_event_id = ?
+            """, differentDigest, account, eventId));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "duplicate-order", "duplicate-payment", "duplicate-event", "duplicate-refund",
+        "duplicate-decision", "duplicate-operation", "wrong-account", "wrong-currency",
+        "non-captured", "refund-exceeds-capture", "missing-verification", "bad-digest"
+    })
+    void rejectsInvalidProviderAndRefundRecords(String scenario) {
+        var order = order();
+        UUID capture = capture(order, "pay_captured");
+        UUID decision = UUID.randomUUID();
+        UUID operation = UUID.randomUUID();
+        refund(order, capture, operation, decision, "rfnd_first", 500, "INR", 1500);
+        switch (scenario) {
+            case "duplicate-order" -> rejected("23505", () -> insertOrder(order.booking(), order.account()));
+            case "duplicate-payment" -> rejected("23505", () -> capture(order, "pay_captured"));
+            case "duplicate-event" -> {
+                event(order.account(), "evt_duplicate", new byte[32]);
+                rejected("23505", () -> jdbc.update("""
+                    INSERT INTO payment.payment_events (provider_account_id, provider_event_id, event_type, body_sha256)
+                    VALUES (?, 'evt_duplicate', 'payment.captured', ?)
+                    """, order.account(), new byte[32]));
+            }
+            case "duplicate-refund" -> rejected("23505",
+                () -> refund(order, capture, UUID.randomUUID(), UUID.randomUUID(), "rfnd_first", 500, "INR", 1500));
+            case "duplicate-decision" -> rejected("23505",
+                () -> refund(order, capture, UUID.randomUUID(), decision, "rfnd_other", 500, "INR", 1500));
+            case "duplicate-operation" -> rejected("23505",
+                () -> refund(order, capture, operation, UUID.randomUUID(), "rfnd_other", 500, "INR", 1500));
+            case "wrong-account" -> {
+                var wrong = new Order(order.id(), order.booking(), account());
+                rejected("23503", () -> capture(wrong, "pay_wrong"));
+                rejected("23503",
+                    () -> refund(wrong, capture, UUID.randomUUID(), UUID.randomUUID(), null, 500, "INR", 1500));
+            }
+            case "wrong-currency" -> rejected("23503",
+                () -> refund(order, capture, UUID.randomUUID(), UUID.randomUUID(), null, 500, "USD", 1500));
+            case "non-captured" -> {
+                UUID authorized = UUID.randomUUID();
+                jdbc.update("""
+                    INSERT INTO payment.payment_attempts
+                        (id, order_id, provider_account_id, provider_payment_id, amount_paise, currency, status, observed_at)
+                    VALUES (?, ?, ?, 'pay_unfunded', 1500, 'INR', 'AUTHORIZED', now())
+                    """, authorized, order.id(), order.account());
+                rejected("23503",
+                    () -> refund(order, authorized, UUID.randomUUID(), UUID.randomUUID(), null, 500, "INR", 1500));
+            }
+            case "refund-exceeds-capture" -> rejected("23514",
+                () -> refund(order, capture, UUID.randomUUID(), UUID.randomUUID(), null, 1501, "INR", 1500));
+            case "missing-verification" -> rejected("23514", () -> jdbc.update("""
+                INSERT INTO payment.payment_attempts
+                    (id, order_id, provider_account_id, provider_payment_id, amount_paise, currency,
+                     status, observed_at, captured_paise)
+                VALUES (?, ?, ?, 'pay_unverified', 1500, 'INR', 'CAPTURED', now(), 1500)
+                """, UUID.randomUUID(), order.id(), order.account()));
+            case "bad-digest" -> rejected("23514", () -> event(order.account(), "evt_malformed", new byte[31]));
+            default -> throw new AssertionError(scenario);
+        }
+    }
+
+    private int concurrentEvent(UUID account, String eventId, CountDownLatch ready, CountDownLatch start)
+            throws InterruptedException {
+        ready.countDown();
+        assertThat(start.await(20, TimeUnit.SECONDS)).isTrue();
+        return new TransactionTemplate(transactions).execute(status -> event(account, eventId, new byte[32]));
+    }
+
+    private int event(UUID account, String eventId, byte[] digest) {
+        return jdbc.update("""
+            INSERT INTO payment.payment_events (provider_account_id, provider_event_id, event_type, body_sha256)
+            VALUES (?, ?, 'payment.captured', ?)
+            ON CONFLICT (provider_account_id, provider_event_id) DO NOTHING
+            """, account, eventId, digest);
+    }
+
+    private UUID account() {
+        var id = UUID.randomUUID();
+        jdbc.update("INSERT INTO payment.provider_accounts (id, provider_code, merchant_reference) VALUES (?, 'RAZORPAY', ?)",
+            id, "test-" + id);
+        return id;
+    }
+
+    private Order order() {
+        return insertOrder(booking(), account());
+    }
+
+    private Order insertOrder(UUID booking, UUID account) {
+        UUID id = UUID.randomUUID();
+        jdbc.update("""
+            INSERT INTO payment.payment_orders
+                (id, booking_id, provider_account_id, order_operation_id, provider_order_id, amount_paise, status)
+            VALUES (?, ?, ?, ?, 'order_shared', 1500, 'ORDER_READY')
+            """, id, booking, account, UUID.randomUUID());
+        return new Order(id, booking, account);
+    }
+
+    private UUID capture(Order order, String providerPaymentId) {
+        var id = UUID.randomUUID();
+        jdbc.update("""
+            INSERT INTO payment.payment_attempts
+                (id, order_id, provider_account_id, provider_payment_id, status,
+                 amount_paise, currency, captured_paise, observed_at, verified_at)
+            VALUES (?, ?, ?, ?, 'CAPTURED', 1500, 'INR', 1500, now(), now())
+            """, id, order.id(), order.account(), providerPaymentId);
+        return id;
+    }
+
+    private void refund(Order order, UUID capture, UUID operation, UUID decision, String providerRefundId,
+                        int amountPaise, String currency, int capturedPaise) {
+        jdbc.update("""
+            INSERT INTO payment.refunds (id, payment_attempt_id, provider_account_id, operation_id, decision_id,
+                provider_refund_id, reason_code, amount_paise, currency, captured_paise)
+            VALUES (?, ?, ?, ?, ?, ?, 'BOOKING_CANCELLED', ?, ?, ?)
+            """, UUID.randomUUID(), capture, order.account(), operation, decision, providerRefundId,
+            amountPaise, currency, capturedPaise);
+    }
+
+    private UUID booking() {
+        UUID venue = UUID.randomUUID();
+        UUID court = UUID.randomUUID();
+        UUID slot = UUID.randomUUID();
+        UUID booking = UUID.randomUUID();
+        UUID claim = UUID.randomUUID();
+        UUID owner = UUID.randomUUID();
+        UUID sport = jdbc.queryForObject("SELECT id FROM catalog.sports WHERE code = 'tennis'", UUID.class);
+        new TransactionTemplate(transactions).executeWithoutResult(status -> {
+            jdbc.update("""
+                INSERT INTO identity.users (id, email_normalized, password_hash, status, created_at, updated_at)
+                VALUES (?, ?, 'fixture-hash', 'ACTIVE', now(), now())
+                """, owner, owner + "@example.test");
+            jdbc.update("""
+                INSERT INTO catalog.venues (id, name, address_line_1, locality, region, postal_code, country_code,
+                    location, time_zone, publication_state, approval_state, created_at, updated_at)
+                VALUES (?, 'Payment Venue', '1 Court Road', 'Test', 'Test', '00000', 'IN',
+                    public.ST_SetSRID(public.ST_MakePoint(72, 19), 4326)::public.geography,
+                    'UTC', 'PUBLISHED', 'APPROVED', now(), now())
+                """, venue);
+            jdbc.update("""
+                INSERT INTO catalog.courts (id, venue_id, name, status, created_at, updated_at)
+                VALUES (?, ?, 'Payment Court', 'ACTIVE', now(), now())
+                """, court, venue);
+            jdbc.update("INSERT INTO catalog.court_sports (court_id, sport_id) VALUES (?, ?)", court, sport);
+            jdbc.update("INSERT INTO booking.court_inventory_gates (court_id, created_at) VALUES (?, now())", court);
+            jdbc.update("""
+                INSERT INTO availability.slots (id, court_id, starts_at, ends_at)
+                VALUES (?, ?, now() + interval '1 day', now() + interval '25 hours')
+                """, slot, court);
+            jdbc.update("""
+                INSERT INTO booking.bookings (id, court_id, sport_id, customer_user_id, created_by,
+                    quote_id, channel, status, starts_at, ends_at, total_paise, cancellation_policy_snapshot)
+                SELECT ?, court_id, ?, ?, ?, ?, 'CUSTOMER', 'PENDING_PAYMENT', starts_at, ends_at, 1500,
+                    '{"version":1}' FROM availability.slots WHERE id = ?
+                """, booking, sport, owner, owner, UUID.randomUUID(), slot);
+            jdbc.update("""
+                INSERT INTO booking.booking_items (booking_id, court_id, item_no, slot_id, starts_at, ends_at, amount_paise)
+                SELECT ?, court_id, 1, id, starts_at, ends_at, 1500 FROM availability.slots WHERE id = ?
+                """, booking, slot);
+            jdbc.update("""
+                INSERT INTO booking.court_claims (id, court_id, kind, starts_at, ends_at, hold_expires_at, booking_id)
+                SELECT ?, court_id, 'HELD', starts_at, ends_at, now() + interval '5 minutes', ?
+                FROM availability.slots WHERE id = ?
+                """, claim, booking, slot);
+            jdbc.update("""
+                INSERT INTO booking.slot_holds (booking_id, claim_id, expires_at)
+                VALUES (?, ?, now() + interval '5 minutes')
+                """, booking, claim);
+        });
+        return booking;
+    }
+
+    private static void rejected(String sqlState, Runnable write) {
+        assertThatThrownBy(write::run).isInstanceOfSatisfying(DataIntegrityViolationException.class, error ->
+            assertThat(error.getMostSpecificCause()).isInstanceOfSatisfying(SQLException.class,
+                postgres -> assertThat(postgres.getSQLState()).isEqualTo(sqlState)));
+    }
+
+    private record Order(UUID id, UUID booking, UUID account) {}
+}

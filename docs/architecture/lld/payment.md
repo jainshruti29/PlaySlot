@@ -142,3 +142,13 @@ Reconciliation periodically scans unresolved orders, aged ready orders, unapplie
 | Outbox consumer restarts or loses its lease | Replay with the original event and operation IDs. An expired worker cannot finalize after a replacement worker claims the work. |
 
 Provider tests should cover fixture-based adapter behavior and Razorpay Test Mode using configured account capabilities. Confirm lookup by merchant reference and refund idempotency before enabling automatic retries in production.
+
+
+## Implemented persistence (PS-072)
+
+V28 adds provider accounts, payment orders, payment attempts, normalized
+payment events, and refunds. Provider IDs are unique within a merchant
+account. Event receipts retain immutable reference fields and a SHA-256 digest.
+Refunds reference a captured attempt in the same account and currency. The
+database caps each refund at the capture amount. The refund use case owns the
+cumulative budget and retries. See the [payment data dictionary](../database-erd.md).

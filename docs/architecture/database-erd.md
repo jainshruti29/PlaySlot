@@ -43,7 +43,7 @@ erDiagram
     BOOKINGS o|--|| COURT_CLAIMS : occupies
     BOOKINGS ||--o| PAYMENT_ORDERS : requests
     PROVIDER_ACCOUNTS ||--o{ PAYMENT_ORDERS : processes
-    PROVIDER_ACCOUNTS ||--o{ WEBHOOK_RECEIPTS : receives
+    PROVIDER_ACCOUNTS ||--o{ PAYMENT_EVENTS : receives
     PAYMENT_ORDERS ||--o{ PAYMENT_ATTEMPTS : records
     PAYMENT_ATTEMPTS ||--o{ REFUNDS : returns
 
@@ -189,7 +189,7 @@ erDiagram
         bigint amount_paise
         text status
     }
-    WEBHOOK_RECEIPTS {
+    PAYMENT_EVENTS {
         uuid provider_account_id PK,FK
         text provider_event_id PK
     }
@@ -250,14 +250,17 @@ History and associations are normalized by owner. The copied `court_id` in assoc
 
 ### Payments, refunds, and provider delivery
 
+Flyway V28 creates the Payment tables. Provider account references identify the merchant account. Credentials remain in runtime secret configuration.
+
 | Table | Columns beyond common audit fields | Keys and checks |
 |---|---|---|
-| `payment.provider_accounts` | `id uuid`, `provider_code text`, `merchant_reference text`, `enabled boolean` | PK `id`. UQ `(provider_code, merchant_reference)`. Provider code `RAZORPAY` for this slice. Provider secrets remain in runtime secret configuration. |
-| `payment.payment_orders` | `id uuid`, `booking_id uuid`, `provider_account_id uuid`, `order_operation_id uuid`, `provider_order_id text nullable`, `amount_paise bigint`, `currency text`, `status text` | PK `id`. FK booking and provider account. UQ booking and operation ID. UQ `(provider_account_id, provider_order_id)` for known references. UQ `(id, provider_account_id)` for attempt integrity. Currency `INR`. Status in `ORDER_PENDING, ORDER_READY, ORDER_UNKNOWN, CAPTURED, FAILED`. Ready or captured requires a provider order ID. |
-| `payment.payment_attempts` | `id uuid`, `order_id uuid`, `provider_account_id uuid`, `provider_payment_id text`, `status text`, `captured_paise bigint nullable`, `verified_at timestamptz nullable` | PK `id`. Composite FK `(order_id, provider_account_id)` to its order. UQ `(provider_account_id, provider_payment_id)` and `(id, provider_account_id)`. Status in `AUTHORIZED, CAPTURED, FAILED`. A captured attempt requires positive verified amount and verification timestamp. Retain multiple distinct captures for reconciliation. Booking applies at most one while its hold qualifies. |
-| `payment.refunds` | `id uuid`, `payment_attempt_id uuid`, `provider_account_id uuid`, `operation_id uuid`, `provider_refund_id text nullable`, `reason_code text`, `amount_paise bigint`, `status text`, `verified_at timestamptz nullable` | PK `id`. Composite FK `(payment_attempt_id, provider_account_id)` to its attempt. UQ operation ID and `(provider_account_id, provider_refund_id)` when known. Status in `PENDING, SUBMITTED, UNKNOWN, SUCCEEDED, FAILED`. A successful refund requires provider reference and verified timestamp. Currency is inherited from the captured payment. |
-| `payment.webhook_receipts` | `provider_account_id uuid`, `provider_event_id text`, `event_type text`, `body_sha256 bytea`, `received_at timestamptz`, `status text`, `failure_code text nullable` | PK `(provider_account_id, provider_event_id)`. FK provider account. Check digest length 32 bytes. Status in `RECEIVED, VERIFIED, IGNORED, REJECTED`. Store digest, provider references as needed in restricted verification work, and a redacted result. Deduplicate and acknowledge after committing the receipt and durable work. |
+| `payment.provider_accounts` | `id`, `provider_code`, `merchant_reference`, `enabled` | Primary key `id`. Unique provider code and merchant reference. |
+| `payment.payment_orders` | `id`, `booking_id`, `provider_account_id`, `order_operation_id`, `provider_order_id`, `amount_paise`, `currency`, `status` | One logical order per booking. Unique operation ID and account-scoped provider order ID. Positive amount in INR. Ready and captured orders require an external ID. |
+| `payment.payment_attempts` | `id`, `order_id`, `provider_account_id`, `provider_payment_id`, `source_event_id`, `status`, `amount_paise`, `currency`, `captured_paise`, `observed_at`, `verified_at` | The order and optional source event must belong to the attempt's account. A provider payment ID is unique within that account. Captures require positive captured paise and verification time. The observed currency is retained for reconciliation. |
+| `payment.refunds` | `id`, `payment_attempt_id`, `provider_account_id`, `operation_id`, `decision_id`, `provider_refund_id`, `reason_code`, `amount_paise`, `currency`, `captured_paise`, `status`, `verified_at` | Scoped FK to a captured attempt with the same account, currency and captured amount. Each refund must fit within the verified capture. Unique operation ID, attempt and decision pair, and account-scoped provider refund ID. A successful refund requires a provider reference and verification time. |
+| `payment.payment_events` | `provider_account_id`, `provider_event_id`, `event_type`, `body_sha256`, optional provider object IDs, `received_at`, `processed_at`, `status`, `failure_code` | Primary key on account and event ID. The 32-byte digest and received evidence are immutable. Status and processing timestamps track the receipt lifecycle. Evidence consists of identifiers and a digest. |
 
+The payment service must enforce the cumulative refund budget under a capture lock when it reserves or submits a refund. See the [Payment LLD](lld/payment.md) for the worker and reconciliation rules.
 Reusable coordination tables live in each owning module when needed. The request-key table uses PK `(principal_id, operation, idempotency_key)`, a request digest, HTTP outcome and resource reference, creation and expiry. Persist the result with the originating mutation. Each outbox row has an `event_id` PK, event type and version, aggregate ID, bounded payload, creation and availability timestamps, attempt count, lease token and lease expiry, and processed timestamp. Deduplicate consumers with PK `(consumer, event_id)`. Do not couple consumer retention to outbox retention with a foreign key.
 
 ## Inventory constraint and transaction boundaries
