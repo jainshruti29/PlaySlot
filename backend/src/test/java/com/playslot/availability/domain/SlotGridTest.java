@@ -48,4 +48,18 @@ class SlotGridTest {
         assertThat(SlotGrid.cells(date, zone, 30, windows, List.of(closure), Instant.parse("2027-01-03T09:30:00Z")))
             .extracting(Interval::start).containsExactly(Instant.parse("2027-01-03T10:30:00Z"));
     }
+
+    @Test
+    void appliesACrossMidnightClosureWithoutBlockingAdjacentCells() {
+        var date = LocalDate.of(2027, 1, 3);
+        var zone = ZoneId.of("Asia/Kolkata");
+        var midnight = date.plusDays(1).atStartOfDay(zone).toInstant();
+        var closure = new Interval(midnight.minusSeconds(1800), midnight.plusSeconds(1800));
+        var before = SlotGrid.cells(date, zone, 30, List.of(new Window(1380, 1440)),
+            List.of(closure), BEFORE_FIXTURES);
+        var after = SlotGrid.cells(date.plusDays(1), zone, 30, List.of(new Window(0, 60)),
+            List.of(closure), BEFORE_FIXTURES);
+        assertThat(before).containsExactly(new Interval(midnight.minusSeconds(3600), closure.start()));
+        assertThat(after).containsExactly(new Interval(closure.end(), midnight.plusSeconds(3600)));
+    }
 }

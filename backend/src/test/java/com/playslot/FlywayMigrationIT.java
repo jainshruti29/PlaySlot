@@ -1777,6 +1777,12 @@ class FlywayMigrationIT {
             var saturday = friday.plusDays(1).atTime(18, 45).atZone(zone).toInstant();
             assertThat(pricing.price(court, tennis, List.of(priceCell(saturday, 30))).orElseThrow().totalPaise())
                 .isEqualTo(3000);
+            Instant fridayLastSlot = friday.atTime(23, 30).atZone(zone).toInstant();
+            var midnight = pricing.price(court, tennis, List.of(
+                priceCell(fridayLastSlot, 30), priceCell(fridayLastSlot.plusSeconds(1800), 30))).orElseThrow();
+            assertThat(midnight.lines()).extracting(PricingRules.Line::kind)
+                .containsExactly(PricingRules.RateKind.WEEKDAY, PricingRules.RateKind.WEEKEND);
+            assertThat(midnight.totalPaise()).isEqualTo(5000);
             assertThat(pricing.price(court, tennis, List.of(priceCell(start.minusSeconds(86400), 30)))).isEmpty();
 
             LocalDate monday = friday.plusDays(3);
@@ -2056,6 +2062,94 @@ class FlywayMigrationIT {
             throw new IllegalStateException("fixture failure");
         })).isInstanceOf(IllegalStateException.class);
         assertThat(second.runIfAcquired(() -> {})).isTrue();
+    }
+
+    @Test
+    void concurrentWeeklyUpdatesCommitOneCompleteRevisionAndGenerateIdempotently() throws Exception {
+        try (var client = HttpClient.newHttpClient()) {
+            var owner = registerAndLogin(client);
+            replacePlatformRole(owner.userId(), "PARTNER");
+            UUID venue = UUID.randomUUID();
+            UUID tennis = jdbc.queryForObject("SELECT id FROM catalog.sports WHERE code = 'tennis'", UUID.class);
+            UUID court = addSearchVenue(venue, 74, "DRAFT", "ACTIVE", tennis, true);
+            jdbc.update("INSERT INTO booking.court_inventory_gates (court_id, created_at) VALUES (?, now())", court);
+            jdbc.update("""
+                INSERT INTO venue.venue_memberships (venue_id, user_id, venue_role, created_at, updated_at)
+                VALUES (?, ?, 'OWNER', now(), now())
+                """, venue, owner.userId());
+            LocalDate date = LocalDate.now(ZoneId.of("UTC")).plusDays(2);
+            URI path = uri("/api/v1/partner/venues/" + venue + "/hours");
+
+            java.util.concurrent.CompletableFuture<HttpResponse<String>> first;
+            java.util.concurrent.CompletableFuture<HttpResponse<String>> second;
+            try (var gate = dataSource.getConnection()) {
+                gate.setAutoCommit(false);
+                try (var statement = gate.prepareStatement("""
+                    SELECT court_id FROM booking.court_inventory_gates WHERE court_id = ? FOR UPDATE
+                    """)) {
+                    statement.setObject(1, court);
+                    try (var row = statement.executeQuery()) {
+                        assertThat(row.next()).isTrue();
+                    }
+                }
+                try {
+                    first = submitWeeklyUpdate(client, path, owner.access(), date, 600);
+                    second = submitWeeklyUpdate(client, path, owner.access(), date, 720);
+                    awaitQueuedCalendarWrites();
+                } finally {
+                    gate.rollback();
+                }
+            }
+
+            var a = first.get(20, TimeUnit.SECONDS);
+            var b = second.get(20, TimeUnit.SECONDS);
+            assertThat(List.of(a.statusCode(), b.statusCode())).containsExactlyInAnyOrder(201, 409);
+            var rejected = a.statusCode() == 409 ? a : b;
+            assertThat((String) JsonPath.read(rejected.body(), "$.code")).isEqualTo("SCHEDULE_CONFLICT");
+            int winningMinute = a.statusCode() == 201 ? 600 : 720;
+            assertThat(jdbc.queryForList("""
+                SELECT w.opens_minute FROM catalog.venue_schedules s
+                JOIN catalog.schedule_windows w ON w.schedule_id = s.id
+                WHERE s.venue_id = ? AND s.effective_from = ?
+                """, Integer.class, venue, date)).containsExactly(winningMinute);
+            assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM venue.onboarding_audit WHERE venue_id = ? AND action = 'VENUE_HOURS_REVISED'
+                """, Integer.class, venue)).isEqualTo(1);
+            assertThat(generator.generate(court, date)).isEqualTo(new GenerateSlots.Result(1, 0));
+            var original = generatedSlotIds(court);
+            assertThat(generator.generate(court, date)).isEqualTo(new GenerateSlots.Result(0, 0));
+            assertThat(generatedSlotIds(court)).containsExactlyElementsOf(original);
+            assertThat(jdbc.queryForObject("""
+                SELECT starts_at FROM availability.slots WHERE court_id = ?
+                """, java.time.OffsetDateTime.class, court).toInstant())
+                .isEqualTo(date.atStartOfDay(ZoneId.of("UTC")).toInstant().plusSeconds(winningMinute * 60L));
+        }
+    }
+
+    private static java.util.concurrent.CompletableFuture<HttpResponse<String>> submitWeeklyUpdate(
+        HttpClient client, URI path, String token, LocalDate date, int minute
+    ) {
+        String body = """
+            {"effectiveFrom":"%s","windows":[{"day":%d,"startMinute":%d,"endMinute":%d}]}
+            """.formatted(date, date.getDayOfWeek().getValue(), minute, minute + 60);
+        var request = HttpRequest.newBuilder(path).timeout(java.time.Duration.ofSeconds(45))
+            .header("Authorization", "Bearer " + token).header("Content-Type", "application/json")
+            .POST(HttpRequest.BodyPublishers.ofString(body)).build();
+        return client.sendAsync(request, HttpResponse.BodyHandlers.ofString());
+    }
+
+    private void awaitQueuedCalendarWrites() throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        do {
+            Integer waiting = jdbc.queryForObject("""
+                SELECT count(*) FROM pg_stat_activity
+                WHERE wait_event_type = 'Lock' AND query LIKE
+                    'SELECT court_id FROM booking.court_inventory_gates WHERE court_id =%FOR UPDATE'
+                """, Integer.class);
+            if (waiting != null && waiting >= 2) return;
+            Thread.sleep(100);
+        } while (System.nanoTime() < deadline);
+        throw new AssertionError("Both schedule requests should wait on the same court gate");
     }
 
     private UUID createSlotCourt(UUID venue) {
