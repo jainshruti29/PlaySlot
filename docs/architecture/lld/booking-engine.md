@@ -1,6 +1,6 @@
 # PS-061 — Booking engine low-level design
 
-**Status** Proposed for approval. [ADR 0002](../adr/0002-postgresql-court-inventory.md) governs court exclusivity. [ADR 0003](../adr/0003-payment-reconciliation-and-outbox.md) governs provider verification and financial reconciliation. The [slot inventory LLD](slot-inventory.md) defines court grids and calendar eligibility. The [OpenAPI contract](openapi.yaml) describes the proposed booking routes.
+**Status** Approved. [ADR 0002](../adr/0002-postgresql-court-inventory.md) governs court exclusivity. [ADR 0003](../adr/0003-payment-reconciliation-and-outbox.md) governs provider verification and financial reconciliation. The [slot inventory LLD](slot-inventory.md) defines court grids and calendar eligibility. The [OpenAPI contract](openapi.yaml) describes the proposed booking routes.
 
 ## Aggregate and ownership
 
@@ -38,7 +38,7 @@ stateDiagram-v2
 | Cancel | Validate actor, current state, and applicable stored policy after locking. Mark cancelled, release the claim, write cancellation audit and outbox events, and record any refund intent atomically. |
 | Complete | Confirmed session ends at or before database time. Mark complete and release the ended claim. Preserve evidence and items. |
 
-The proposed hold is **five minutes**, configurable, with a deadline no later than the first slot start. At exact equality the hold is expired. Quote validity gates redemption, and the hold has its own deadline once created. A terminal booking never acquires another claim. A verified capture delivered too late or after cancellation goes to reconciliation. It never revives a terminal booking or changes a replacement reservation. Refund progress is tracked separately from booking status.
+The hold defaults to **five minutes**, is configurable, and ends no later than the first slot start. At exact equality the hold is expired. Quote validity gates redemption, and the hold has its own deadline once created. A terminal booking never acquires another claim. A verified capture delivered too late or after cancellation goes to reconciliation. It never revives a terminal booking or changes a replacement reservation. Refund progress is tracked separately from booking status.
 
 ## Transactions and retries
 
@@ -48,16 +48,16 @@ The proposed hold is **five minutes**, configurable, with a deadline no later th
 4. Payment events deduplicate by provider account and verified capture ID, with one applied capture per booking. Refund intent uses a stable operation ID derived from the booking and cancellation or reconciliation cause. Duplicate deliveries replay the logical outcome. A different successful capture for an already confirmed booking enters reconciliation independently.
 5. Keep Razorpay calls outside inventory transactions. The expiry worker discovers due bookings without first locking booking rows, then acquires the associated court gate and rechecks each candidate. Worker retries are harmless, and the reservation path can release expired claims before the worker runs.
 
-## Cancellation policy proposed for the MVP
+## MVP cancellation policy
 
-| Scenario | Proposed rule |
+| Scenario | Rule |
 | --- | --- |
 | Customer abandons a live hold | The booking owner may cancel until expiry, independent of the confirmed-booking cutoff. Release the claim immediately. Any later verified capture is reconciled for a full refund. |
 | Customer cancels a confirmed online booking | Allow cancellation at or before **24 elapsed hours before** the first slot starts. The exact cutoff is inclusive. Refund the full verified amount applied to that booking. After the cutoff, reject self-service cancellation without releasing inventory. |
 | Venue cancels a confirmed booking or walk-in | An authorized owner or manager for the booking venue can cancel before the first slot starts with an audited reason. Refund the full applied online capture. Offline walk-in settlement remains with the venue. |
 | Pending hold reached its deadline | Apply expiry instead of cancellation. A cancellation retry after a successful cancellation returns the original result. Completed and expired bookings cannot transition to cancelled. |
 
-Resolve online entitlement from the stored policy snapshot. Changes to venue policy do not reprice or alter prior bookings. Calculate refunds as integer paise, capped at the verified captured and unrefunded amount. The proposed MVP rules do not cancel individual items, issue partial refunds, or perform post-start customer cancellations. Escalated exceptions require an audited operations workflow.
+Resolve online entitlement from the stored policy snapshot. Changes to venue policy do not reprice or alter prior bookings. Calculate refunds as integer paise, capped at the verified captured and unrefunded amount. The MVP handles cancellation of whole bookings before the session starts. Escalated exceptions require an audited operations workflow.
 
 ## Reservation
 
@@ -144,5 +144,3 @@ sequenceDiagram
 - Race expiry, cancellation and verified confirmation under independent transactions. Exercise exact cutoff and expiry instants, duplicate delivery, provider mismatch and late capture after resale. Confirm that the replacement claim survives.
 - Repeat a booking or cancellation after a simulated lost response. Verify request mismatch handling, quote uniqueness, one applied capture, durable outbox records and a single refund intent.
 - Exercise owner and venue membership isolation, refund caps, policy changes after reservation, and receipt integrity after slot regeneration.
-
-Approval is requested for the state machine, the five-minute hold default, and the proposed 24-hour customer cancellation cutoff and venue cancellation rules.

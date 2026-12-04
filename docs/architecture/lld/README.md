@@ -304,7 +304,7 @@ The [PS-051 slot inventory LLD](slot-inventory.md) defines the configurable fixe
 
 ## Bookings
 
-The [PS-061 booking engine LLD](booking-engine.md) details the aggregate and booking items, hold lifecycle, retry semantics, and proposed cancellation policy.
+The approved [PS-061 booking engine LLD](booking-engine.md) details the aggregate and booking items, hold lifecycle, retry semantics, and MVP cancellation policy.
 
 ### Components
 
@@ -378,7 +378,7 @@ sequenceDiagram
   end
 ```
 
-A quote binds a customer to one physical court, one sport, and consecutive slots. Compare the snapshot, scope, current eligibility, and expiry at hold creation. Use the Booking-owned court gate for inventory-affecting catalog mutations, holds, walk-ins, maintenance, expiry, confirmation, and cancellation. Acquire the gate before booking or claim row locks, with stable ID order when several rows are involved. Enforce overlap independently in PostgreSQL using the proposed GiST exclusion constraint over active claims. Retire expired claims under the court gate before checking conflicts; keep the expiry transition and associated events atomic. Pending customer holds start in `PENDING_PAYMENT`; a walk-in starts `CONFIRMED` after venue authorization and records its price without implying an online payment. Terminal cancellation or expiry releases the claim in the same commit. Complete bookings after their session ends under a scheduled lifecycle rule. A cancellation uses the persisted policy snapshot and emits an eligible refund request with a stable ID. Refund completion belongs to Payments. The approved cutoff, hold duration, and policy for sport edits remain open.
+A quote binds a customer to one physical court, one sport, and consecutive slots. Compare the snapshot, scope, current eligibility, and expiry at hold creation. Use the Booking-owned court gate for inventory-affecting catalog mutations, holds, walk-ins, maintenance, expiry, confirmation, and cancellation. Acquire the gate before booking or claim row locks, with stable ID order when several rows are involved. Enforce overlap independently in PostgreSQL using the proposed GiST exclusion constraint over active claims. Retire expired claims under the court gate before checking conflicts; keep the expiry transition and associated events atomic. Pending customer holds start in `PENDING_PAYMENT`; a walk-in starts `CONFIRMED` after venue authorization and records its price without implying an online payment. Terminal cancellation or expiry releases the claim in the same commit. Complete bookings after their session ends under a scheduled lifecycle rule. A cancellation uses the persisted policy snapshot and emits an eligible refund request with a stable ID. Refund completion belongs to Payments. PS-061 defines the hold duration and cancellation cutoff. The court-edit policy remains separate.
 
 ## Payments
 
