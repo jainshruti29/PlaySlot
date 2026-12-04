@@ -79,6 +79,36 @@ class PostgresReservations implements ReservationStore {
     }
 
     @Override
+    public Optional<UUID> lockNextExpiredHold() {
+        return jdbc.queryForList("""
+            SELECT c.booking_id
+            FROM booking.court_claims c
+            JOIN booking.bookings b ON b.id = c.booking_id AND b.status = 'PENDING_PAYMENT'
+            JOIN booking.court_inventory_gates g ON g.court_id = c.court_id
+            WHERE c.kind = 'HELD' AND c.released_at IS NULL AND c.booking_id IS NOT NULL
+              AND c.hold_expires_at <= statement_timestamp()
+            ORDER BY c.hold_expires_at, c.booking_id
+            LIMIT 1 FOR UPDATE OF g SKIP LOCKED
+            """, UUID.class).stream().findFirst();
+    }
+
+    @Override
+    public boolean expireLockedHold(UUID bookingId, Instant now) {
+        return jdbc.update("""
+            WITH released AS (
+                UPDATE booking.court_claims c SET released_at = ?
+                FROM booking.bookings b, booking.slot_holds h
+                WHERE c.id = h.claim_id AND b.id = h.booking_id AND b.id = ?
+                  AND b.status = 'PENDING_PAYMENT' AND h.expires_at <= ?
+                  AND c.kind = 'HELD' AND c.released_at IS NULL
+                RETURNING c.booking_id
+            )
+            UPDATE booking.bookings b SET status = 'EXPIRED', updated_at = ?
+            FROM released WHERE b.id = released.booking_id AND b.status = 'PENDING_PAYMENT'
+            """, utc(now), bookingId, utc(now), utc(now)) == 1;
+    }
+
+    @Override
     public void expireOverlappingHolds(UUID courtId, Instant start, Instant end, Instant now) {
         jdbc.update("""
             WITH released AS (

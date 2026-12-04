@@ -28,6 +28,8 @@ import javax.sql.DataSource;
 import com.jayway.jsonpath.JsonPath;
 import com.playslot.availability.application.port.in.GenerateSlots;
 import com.playslot.availability.infrastructure.PostgresSlotGenerationLock;
+import com.playslot.booking.application.port.in.CourtInventoryGates;
+import com.playslot.booking.application.port.in.ExpireBookingHolds;
 import com.playslot.booking.application.port.in.FindActiveHold;
 import com.playslot.booking.application.port.in.ReserveSlots;
 import com.playslot.pricing.application.port.in.PricingRules;
@@ -87,7 +89,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
     "server.address=127.0.0.1",
-    "playslot.booking.hold-duration=PT90S"
+    "playslot.booking.hold-duration=PT10M",
+    "playslot.booking.expiry.enabled=false"
 })
 @Import(FlywayMigrationIT.AuthorizationTestEndpoints.class)
 class FlywayMigrationIT {
@@ -160,6 +163,8 @@ class FlywayMigrationIT {
     @Autowired private OwnershipFixtures ownership;
     @Autowired private ReserveSlots reservations;
     @Autowired private FindActiveHold activeHolds;
+    @Autowired private ExpireBookingHolds holdExpiry;
+    @Autowired private CourtInventoryGates courtGates;
     @LocalServerPort private int port;
 
     @Test
@@ -1205,7 +1210,7 @@ class FlywayMigrationIT {
         assertThat(jdbc.queryForList("""
             SELECT version FROM flyway.flyway_schema_history
             WHERE success AND version IS NOT NULL ORDER BY installed_rank
-            """, String.class)).startsWith("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23");
+            """, String.class)).startsWith("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24");
         assertThat(jdbc.queryForList("""
             SELECT extname FROM pg_extension WHERE extname IN ('postgis', 'btree_gist')
             """, String.class)).containsExactlyInAnyOrder("postgis", "btree_gist");
@@ -2224,7 +2229,7 @@ class FlywayMigrationIT {
         assertThat(jdbc.queryForObject("""
             SELECT extract(epoch FROM expires_at - created_at)::integer
             FROM booking.slot_holds WHERE booking_id = ?
-            """, Integer.class, hold.bookingId())).isEqualTo(90);
+            """, Integer.class, hold.bookingId())).isEqualTo(600);
         UUID otherCustomer = createUser(UUID.randomUUID() + "@example.test").id();
         assertThatThrownBy(() -> activeHolds.find(otherCustomer, hold.bookingId()))
             .isInstanceOfSatisfying(FindActiveHold.Rejected.class, error ->
@@ -2240,6 +2245,76 @@ class FlywayMigrationIT {
     void expiredHoldCannotBeConfirmedBeforeOrAfterItsReplacement() {
         var fixture = reservationFixture();
         UUID slot = fixture.slots().getFirst();
+        var seeded = seedExpiredHold(fixture, slot);
+        UUID expired = seeded.bookingId();
+        assertThatThrownBy(() -> activeHolds.find(fixture.actor(), expired))
+            .isInstanceOfSatisfying(FindActiveHold.Rejected.class, error ->
+                assertThat(error.failure()).isEqualTo(FindActiveHold.Failure.EXPIRED));
+        rejectedWith("23514", () -> new TransactionTemplate(transactions)
+            .executeWithoutResult(transaction -> confirmBookingHold(expired)));
+        assertThat(jdbc.queryForObject("SELECT kind FROM booking.court_claims WHERE id = ?", String.class, seeded.claimId()))
+            .isEqualTo("HELD");
+        var replacement = reservations.reserve(fixture.actor(), "replace", reservationQuote(fixture, slot));
+        rejectedWith("23514", () -> jdbc.update("""
+            UPDATE booking.bookings SET status = 'CONFIRMED', confirmed_at = now(), updated_at = now()
+            WHERE id = ?
+            """, expired));
+        assertThat(jdbc.queryForObject("SELECT status FROM booking.bookings WHERE id = ?", String.class, expired))
+            .isEqualTo("EXPIRED");
+        assertThat(jdbc.queryForList("""
+            SELECT booking_id FROM booking.court_claims WHERE court_id = ? AND released_at IS NULL
+            """, UUID.class, fixture.court())).containsExactly(replacement.bookingId());
+    }
+
+    @Test
+    void concurrentExpiryWorkersReleaseEachClaimOnceAndPreserveConfirmedBookings() throws Exception {
+        var fixture = reservationFixture();
+        var due = seedExpiredHold(fixture, fixture.slots().getFirst());
+        var live = reservations.reserve(fixture.actor(), "live-to-confirm",
+            reservationQuote(fixture, fixture.slots().get(1)));
+        var transaction = new TransactionTemplate(transactions);
+
+        try (var workers = Executors.newFixedThreadPool(2)) {
+            transaction.executeWithoutResult(status -> {
+                courtGates.lock(List.of(fixture.court()));
+                confirmBookingHold(live.bookingId());
+                try {
+                    assertThat(workers.submit(holdExpiry::expireNext).get(10, TimeUnit.SECONDS)).isFalse();
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new AssertionError(interrupted);
+                } catch (java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException failure) {
+                    throw new AssertionError("Expiry worker should skip the court locked by confirmation", failure);
+                }
+            });
+
+            var start = new CountDownLatch(1);
+            java.util.concurrent.Callable<Boolean> expire = () -> {
+                if (!start.await(10, TimeUnit.SECONDS)) {
+                    throw new AssertionError("Expiry workers did not start");
+                }
+                return holdExpiry.expireNext();
+            };
+            var first = workers.submit(expire);
+            var second = workers.submit(expire);
+            start.countDown();
+            assertThat(List.of(first.get(10, TimeUnit.SECONDS), second.get(10, TimeUnit.SECONDS)))
+                .containsExactlyInAnyOrder(true, false);
+        }
+
+        assertThat(holdExpiry.expireNext()).isFalse();
+        assertThat(jdbc.queryForObject("SELECT status FROM booking.bookings WHERE id = ?", String.class, due.bookingId()))
+            .isEqualTo("EXPIRED");
+        assertThat(jdbc.queryForList("""
+            SELECT booking_id FROM booking.court_claims WHERE court_id = ? AND released_at IS NULL
+            """, UUID.class, fixture.court())).containsExactly(live.bookingId());
+        var replacement = reservations.reserve(fixture.actor(), "replace-expired",
+            reservationQuote(fixture, fixture.slots().getFirst()));
+        assertThat(activeHolds.find(fixture.actor(), replacement.bookingId()).bookingId())
+            .isEqualTo(replacement.bookingId());
+    }
+
+    private SeededHold seedExpiredHold(ReservationFixture fixture, UUID slot) {
         UUID expired = UUID.randomUUID();
         UUID claim = UUID.randomUUID();
         new TransactionTemplate(transactions).executeWithoutResult(transaction -> {
@@ -2269,24 +2344,10 @@ class FlywayMigrationIT {
                 """, expired, claim);
         });
 
-        assertThatThrownBy(() -> activeHolds.find(fixture.actor(), expired))
-            .isInstanceOfSatisfying(FindActiveHold.Rejected.class, error ->
-                assertThat(error.failure()).isEqualTo(FindActiveHold.Failure.EXPIRED));
-        rejectedWith("23514", () -> new TransactionTemplate(transactions)
-            .executeWithoutResult(transaction -> confirmBookingHold(expired)));
-        assertThat(jdbc.queryForObject("SELECT kind FROM booking.court_claims WHERE id = ?", String.class, claim))
-            .isEqualTo("HELD");
-        var replacement = reservations.reserve(fixture.actor(), "replace", reservationQuote(fixture, slot));
-        rejectedWith("23514", () -> jdbc.update("""
-            UPDATE booking.bookings SET status = 'CONFIRMED', confirmed_at = now(), updated_at = now()
-            WHERE id = ?
-            """, expired));
-        assertThat(jdbc.queryForObject("SELECT status FROM booking.bookings WHERE id = ?", String.class, expired))
-            .isEqualTo("EXPIRED");
-        assertThat(jdbc.queryForList("""
-            SELECT booking_id FROM booking.court_claims WHERE court_id = ? AND released_at IS NULL
-            """, UUID.class, fixture.court())).containsExactly(replacement.bookingId());
+        return new SeededHold(expired, claim);
     }
+
+    private record SeededHold(UUID bookingId, UUID claimId) {}
 
     private void confirmBookingHold(UUID bookingId) {
         jdbc.update("""

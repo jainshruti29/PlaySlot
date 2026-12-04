@@ -25,6 +25,10 @@ public interface ReservationStore {
 
     Instant databaseTime();
 
+    Optional<UUID> lockNextExpiredHold();
+
+    boolean expireLockedHold(UUID bookingId, Instant now);
+
     void expireOverlappingHolds(UUID courtId, Instant start, Instant end, Instant now);
 
     void insert(Quote quote, List<Line> lines, long total, Hold hold, Instant now);

@@ -38,6 +38,10 @@ spring:
 playslot:
   booking:
     hold-duration: "${PLAYSLOT_BOOKING_HOLD_DURATION:PT5M}"
+    expiry:
+      enabled: "${PLAYSLOT_BOOKING_EXPIRY_ENABLED:true}"
+      delay-ms: "${PLAYSLOT_BOOKING_EXPIRY_DELAY_MS:30000}"
+      batch-size: "${PLAYSLOT_BOOKING_EXPIRY_BATCH_SIZE:100}"
   slots:
     cache:
       enabled: "${PLAYSLOT_SLOT_CACHE_ENABLED:false}"

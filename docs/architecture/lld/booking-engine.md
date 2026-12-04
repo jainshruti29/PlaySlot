@@ -199,3 +199,23 @@ persisted hold and rejects the transition at or after its deadline. The payment
 consumer should acquire the physical court gate first and convert the existing
 claim in the same transaction. A late capture must follow the reconciliation
 flow in ADR 0003.
+
+
+## Background hold expiry (PS-065)
+
+The worker runs every 30 seconds by default and releases up to 100 holds per
+tick. Configure it with `PLAYSLOT_BOOKING_EXPIRY_ENABLED`,
+`PLAYSLOT_BOOKING_EXPIRY_DELAY_MS`, and `PLAYSLOT_BOOKING_EXPIRY_BATCH_SIZE`.
+
+Each transaction selects an overdue claim in deadline and booking ID order.
+It takes the physical court gate with `FOR UPDATE SKIP LOCKED`, so instances
+can process different courts and a busy court can retry on the next tick.
+After locking, it rechecks the booking, claim and stored deadline against
+PostgreSQL time. Releasing the claim and setting the pending booking to
+`EXPIRED` commit together. Confirmation takes the same court gate and V23
+still rejects a late confirmation. Booking history and the original hold
+deadline are retained. Failed transactions can be retried on the next scan.
+
+The V24 partial index covers unreleased booking holds. The counters
+`playslot.booking.expiry.released` and `playslot.booking.expiry.failures`
+report committed releases and failed ticks.
