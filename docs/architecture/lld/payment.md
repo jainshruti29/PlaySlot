@@ -1,0 +1,144 @@
+# PS-071 — Payment module low-level design
+
+**Status** Proposed for implementation review. [ADR 0003](../adr/0003-payment-reconciliation-and-outbox.md) governs provider verification and outbox delivery. [Booking LLD](booking-engine.md) governs inventory and cancellation policy. The [OpenAPI draft](openapi.yaml) defines the HTTP surface.
+
+## Boundaries and ports
+
+Payment owns provider orders, payment attempts, verified captures, refund intents, webhook receipts and reconciliation. Booking owns holds, court claims, reservation state and cancellation policy. All amounts are integer INR paise. A payment's amount and currency come from the immutable booking total, and the merchant account is pinned when the order intent is created.
+
+| Port | Contract |
+| --- | --- |
+| Payment application | `requestOrder(actorId, bookingId, key)` creates or replays an order intent. `readPayment(actorId, bookingId, paymentId)` returns scoped payment and refund status. `receiveWebhook(accountRoute, rawBytes, headers)` verifies and records a receipt. |
+| Booking application | `findPayableHold(actorId, bookingId)` supplies owner, amount, currency, court and stored deadline. `applyVerifiedCapture(captureRef, bookingId, amount)` applies the capture under the court gate and returns applied, replay, late, extra or mismatch. Booking changes its own state and inventory. |
+| Provider order port | `createOrder(account, operationRef, amount)` and `findOrder(account, providerOrderIdOrReference)` return normalized facts or a typed outcome. Reconciliation may have inconclusive lookup results. |
+| Provider payment port | `fetchPayment(account, providerPaymentId)` and `listOrderPayments(account, providerOrderId)` return provider facts including order, amount, currency, state and refunded amount. Webhook and browser data can supply lookup IDs. |
+| Provider refund port | `submitRefund(account, providerPaymentId, operationRef, amount)` and `findRefund(account, refundIdOrReference)` return normalized refund facts. The adapter reports whether submission can be safely repeated with the original operation reference. |
+| Provider webhook adapter | Maps the route to the configured provider account, authenticates the untouched body, and emits a normalized receipt with event ID, object references, event type and a body digest. |
+
+Provider facts carry observation timestamps. Use a closed outcome set for provider operations such as accepted, rejected, unavailable and ambiguous. Keep SDK DTOs, checkout presentation fields, raw signatures and credentials in adapters. MVP uses provider-managed capture. Authorization alone leaves the booking pending. Provider order and refund calls run outside inventory transactions.
+
+```mermaid
+flowchart LR
+    Web[Customer checkout] --> Api[Payment HTTP adapter]
+    Hook[Provider webhook] --> Inbox[Webhook verification and inbox]
+    Api --> Payment[Payment application]
+    Inbox --> Worker[Verification and reconciliation workers]
+    Worker --> Payment
+    Payment --> Booking[Booking application ports]
+    Payment --> Store[(Payment PostgreSQL tables)]
+    Booking --> Claims[(Booking inventory and outbox)]
+    Worker --> Provider[Provider order payment and refund adapters]
+    Claims --> Worker
+```
+
+## Persistence and states
+
+| Record | Identity and invariants |
+| --- | --- |
+| Payment order intent | Local payment ID, booking ID, account, immutable amount and currency, stable provider operation reference, optional external order ID and UTC audit times. Unique order ID and operation reference per provider account. The MVP allows one logical funded order per booking. Failed or abandoned provider attempts can retry within that order while the hold is live. |
+| Payment attempt | An order can have multiple provider payment IDs. Unique on provider account and payment ID. Keep normalized provider state and evidence references for each attempt. Failed attempts remain in history. Provider facts on the same attempt may be corrected by fresher authoritative reads. |
+| Verified capture and application | Unique on provider account and payment ID. Preserve verified amount, currency and observed time. Store a unique Booking-owned applied capture per booking and a unique application for each capture. Keep unapplied captures with a reason and a durable reconciliation outcome. |
+| Webhook inbox | Unique on provider account and event ID. Store event type, provider object IDs, body digest, ingestion time and processing state. On repeated ID with a different digest, preserve the original, record a security discrepancy and quarantine conflicting evidence. |
+| Refund intent | Immutable capture ID, reason, source event or decision, amount and retry reference. Unique operation identity per capture and decision. Keep provider refund IDs unique per account and record each attempt and observation. Serialize refund budget changes on the capture. |
+| Reconciliation case and outbox | Persist deduplication key, reason, evidence references, state, retry time and claim lease. An outbox entry commits with its source mutation. Record processed event IDs with effects. Preserve actions taken and operator decisions in an append-only audit. |
+
+Order intent states are `ORDER_PENDING`, `ORDER_READY`, `ORDER_UNKNOWN`, `CAPTURED` and `FAILED`, matching the draft payment view. A failed provider attempt leaves a ready order available until the booking becomes unpayable. `FAILED` describes a definitive order failure. `CAPTURED` describes verified funds and can coexist with an expired or cancelled booking. The booking and refund views supply fulfillment and refund status separately.
+
+```mermaid
+stateDiagram-v2
+    [*] --> ORDER_PENDING
+    ORDER_PENDING --> ORDER_READY: Verified order
+    ORDER_PENDING --> ORDER_UNKNOWN: Ambiguous create
+    ORDER_PENDING --> FAILED: Definitive rejection
+    ORDER_UNKNOWN --> ORDER_READY: Resolve existing order
+    ORDER_UNKNOWN --> FAILED: Verify definitive failure
+    ORDER_READY --> CAPTURED: Verify captured payment
+    ORDER_UNKNOWN --> CAPTURED: Resolve order and verify capture
+```
+
+Provider attempts progress through observed authorized, failed or captured facts. An attempt can first be observed as captured. Preserve earlier observations and converge on the latest verified evidence. Once a capture is verified, stale events cannot downgrade it. A refund changes the refund lifecycle while the original capture remains part of the payment history.
+
+## Order creation and webhook processing
+
+1. A customer requests an order through `POST /bookings/{bookingId}/payment-orders`. Check ownership and payable hold through Booking. In one short transaction, claim the scoped idempotency key and persist the order intent and create-order outbox work. Use booking ownership checks on every replay. Return `202` with the payment resource and its relative `Location` polling URL. A different key for the same payable booking resolves the same logical order intent. A ready response exposes only the public checkout fields while the hold is payable. Scope the read route to the actor and both IDs.
+2. A worker leases the intent, rechecks whether checkout can proceed and calls the provider outside the transaction. Use the stored order reference for retries. Persist the provider order ID and state in a new transaction using a claim token and expected version. A timeout after sending is `ORDER_UNKNOWN`. Verify the order by durable reference or escalate if lookup is inconclusive. Reuse the same reference when safe. A hold that expires during this work remains expired and checkout details are withheld. Razorpay supports a merchant-unique order receipt. [Razorpay order creation](https://razorpay.com/docs/api/orders/create/)
+3. Verify webhook HMAC on the exact raw bytes before parsing. Bind the configured account and environment to the route, enforce size and content-type limits and use constant-time comparison. Support controlled verification-key rotation for in-flight events. On valid supported events, insert the inbox row and verification work atomically before returning `204`. A valid identical duplicate returns `204`. Invalid evidence returns the contract error and a storage failure returns a retryable server error. Recognize that delivery can repeat and arrive out of order. [Razorpay webhook validation](https://razorpay.com/docs/webhooks/validate-test)
+4. The verification worker fetches authoritative payment and order facts outside the transaction. Match provider account, payment, order, booking, exact currency and amount against the local order. A signed event or checkout return can trigger verification, and only a verified capture can enter fulfillment. Save the evidence and capture or a reconciliation case in a short transaction. Verification retries and polling converge on the same capture identity. [Razorpay payment lookup](https://razorpay.com/docs/api/payments/fetch-with-id)
+
+## Capture application and booking state
+
+After verification commits, deliver the capture to Booking. Within the shared PostgreSQL transaction, acquire the physical court gate first, then lock and reread the booking and claim. Use database time after locking. Write the Booking capture application, transition, and outcome event atomically. Payment consumes the outcome idempotently in a separate transaction. Payment-only transactions never acquire the court gate while holding a Payment row lock.
+
+| Booking and capture condition | Outcome |
+| --- | --- |
+| `PENDING_PAYMENT`, matching capture, active hold and database time strictly before deadline | Apply the capture once, convert the existing claim to `BOOKED`, transition to `CONFIRMED` and record the confirmation event. PostgreSQL enforces the deadline through V23. |
+| Same verified capture already applied | Replay the recorded outcome. A subsequent cancellation can still refund the original capture through the cancellation event. |
+| `PENDING_PAYMENT` at or after deadline | Expire and release the old claim under the gate if it is still pending. Record the capture as late and queue reconciliation and refund work. |
+| `EXPIRED` or `CANCELLED` before application | Record the verified capture as unapplied. Queue reconciliation and refund work. The terminal booking and any replacement claim retain their state. |
+| `CONFIRMED` or `COMPLETED` with a different valid capture | Mark the additional capture unapplied and queue refund work for that capture alone. |
+| Wrong identity, amount, currency or an invalid persisted claim | Record the discrepancy. Keep inventory and funds decisions unchanged pending verified resolution. |
+
+If the clock reaches the deadline between the application precheck and V23's transition check, roll back the attempted confirmation. Run the late-outcome decision again in a fresh gate transaction. If cancellation and application race, the gate decides the order. Cancellation after application produces a refund request for the applied capture. Cancellation first leaves any subsequently observed capture unapplied. A capture's provider timestamp does not extend the hold.
+
+```mermaid
+sequenceDiagram
+    participant Provider
+    participant Payment
+    participant Booking
+    participant DB as PostgreSQL
+    Provider->>Payment: Signed event
+    Payment->>DB: Commit inbox receipt and verification work
+    Payment-->>Provider: Acknowledge
+    Payment->>Provider: Fetch authoritative payment and order
+    Payment->>DB: Commit verified capture and delivery event
+    Payment->>Booking: Deliver verified capture
+    Booking->>DB: Lock court and inspect booking and deadline
+    alt Live hold and first matching capture
+        Booking->>DB: Convert claim and commit confirmation
+    else Expired or cancelled hold
+        Booking->>DB: Persist late outcome and preserve replacement claim
+        Booking-->>Payment: Reconcile unapplied capture
+    else Duplicate capture
+        Booking-->>Payment: Replay recorded outcome
+    end
+```
+
+## Refund workflow and reconciliation
+
+Booking's existing `REFUND_REQUIRED` event identifies a cancelled confirmed online booking. Payment resolves its exact applied capture and checks current provider facts before issuing work. An unapplied late or extra capture generates its own refund intent. A pending hold cancelled before any capture leaves a later capture to reconciliation. Walk-ins follow the venue's offline settlement policy.
+
+Lock the capture to reserve the refundable amount and include confirmed refunds and unresolved refund intents in the budget. For a full refund, request the remaining verified refundable amount. If external activity or mismatched evidence makes the remaining amount uncertain, open a case. Persist the intent and dispatch work together. Track `PENDING`, `SUBMITTED`, `UNKNOWN`, `SUCCEEDED` and `FAILED` for the customer view. `UNKNOWN` identifies an ambiguous submission awaiting reconciliation. A provider acknowledgement can precede refund completion.
+
+A worker calls the provider outside the transaction, then finalizes using its lease token. On ambiguous submission, query by reference or retry only with the same persisted identity and payload where the adapter guarantees safe replay. Confirm capture, amount and provider refund ID before finalizing. A provider's definitive rejection releases the reserved amount when no refund was applied. An ambiguous result retains its reservation until resolved. On Razorpay, use the documented idempotent refund operation where enabled for the account. [Razorpay refund creation](https://razorpay.com/docs/api/refunds/create-normal) · [Razorpay idempotent refund reference](https://hdfcbank-collectnow-docs.razorpay.com/api/refunds/normal-refunds-idempotent/)
+
+```mermaid
+stateDiagram-v2
+    [*] --> PENDING
+    PENDING --> SUBMITTED: Provider accepts refund
+    PENDING --> UNKNOWN: Outcome ambiguous
+    PENDING --> FAILED: Definitive rejection
+    SUBMITTED --> SUCCEEDED: Provider verifies completion
+    SUBMITTED --> FAILED: Provider verifies terminal failure
+    UNKNOWN --> SUBMITTED: Resolve pending provider refund
+    UNKNOWN --> SUCCEEDED: Resolve completed provider refund
+    UNKNOWN --> FAILED: Resolve definitive failure
+```
+
+Reconciliation periodically scans unresolved orders, aged ready orders, unapplied captures and pending refunds. Use bounded batches, leases, capped backoff, and terminal escalation with audited replay. Compare provider observations to payments and refunds already persisted, then enqueue the same domain commands used for webhook processing. Escalate ambiguous or conflicting financial evidence with stable case IDs. Monitor inbox and outbox age, unknown submissions, late captures, stuck refunds, mismatches and retry exhaustion. Logs carry internal IDs and safe reason codes. Keep signed bodies, payment credentials, card data and customer contact fields out of logs and persisted business evidence.
+
+## Failure cases and verification targets
+
+| Scenario | Expected result |
+| --- | --- |
+| Order create succeeds remotely and response is lost | Stable operation reference converges on one order or a visible reconciliation case. No second chargeable order is created blindly. |
+| Invalid signature, malformed payload or wrong environment | Reject before business writes. Test exact bytes, route binding and verification-key rotation. |
+| Webhook commit fails or process crashes before acknowledgement | Provider retry can ingest it. After commit, repeated deliveries create one inbox record and converge on one capture. |
+| Captured arrives before authorized, or a failed attempt precedes a successful retry | Authoritative facts allow valid capture. Older observations cannot downgrade verified funds. |
+| Amount, currency, provider account or order mismatch | Record verifiable evidence and escalate. The booking stays unchanged. |
+| Expiry, cancellation and confirmation race | Test independent PostgreSQL transactions, exact expiry equality and late capture after resale. Assert one active claim and a unique applied capture or refund outcome. |
+| Duplicate capture from another provider payment ID | Preserve the original booking and route the extra capture into reconciliation. |
+| Refund accepted remotely before timeout or crash | Reuse the original operation identity only where supported, and reconcile before any replacement attempt. Verify one refund across worker replays. |
+| Parallel partial refunds or external provider refund | Reserved and completed amounts stay within verified captured funds. Reconcile external changes before further submission. |
+| Outbox consumer restarts or loses its lease | Replay with the original event and operation IDs. An expired worker cannot finalize after a replacement worker claims the work. |
+
+Provider tests should cover fixture-based adapter behavior and Razorpay Test Mode using configured account capabilities. Confirm lookup by merchant reference and refund idempotency before enabling automatic retries in production.

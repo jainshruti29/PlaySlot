@@ -382,6 +382,8 @@ A quote binds a customer to one physical court, one sport, and consecutive slots
 
 ## Payments
 
+See the [PS-071 payment design](payment.md) for provider ports, payment and refund state transitions, late captures, reconciliation, and failure cases.
+
 ### Components
 
 ```mermaid
@@ -391,7 +393,7 @@ flowchart LR
   inbox --> db["Payment repository and outbox ports"]
   worker["Order, verification and refund workers"] --> payment
   payment --> booking["Booking checkout eligibility port"]
-  payment --> gateway["Razorpay gateway port"]
+  payment --> gateway["Provider-neutral payment gateway ports"]
   payment --> db
   gateway --> razorpay["External Razorpay API"]
   db --> pg[("Payment-owned PostgreSQL tables")]
@@ -418,7 +420,7 @@ classDiagram
     +long amountPaise
     +RefundStatus state
   }
-  class RazorpayGateway {
+  class PaymentGateway {
     <<interface>>
     +createOrder(operation)
     +fetchPayment(reference)
@@ -432,7 +434,7 @@ classDiagram
   PaymentOrder "1" --> "*" RefundOperation
   PaymentOrder "0..1" --> "*" WebhookReceipt
   PaymentWorker --> PaymentOrder
-  PaymentWorker --> RazorpayGateway
+  PaymentWorker --> PaymentGateway
 ```
 
 ### Sequence
@@ -463,7 +465,7 @@ sequenceDiagram
   end
 ```
 
-Payments owns durable order and refund identities, provider references, and webhook receipt deduplication. One payment resource per hold provides a stable polling URL. Create the provider order outside the transaction. If the result is ambiguous, enter `ORDER_UNKNOWN` and reconcile by provider reference or supported idempotency semantics before any further financial action. Publish checkout details only when the order is known and the hold remains eligible. Verify signature against raw bytes before parsing, deduplicate by provider account and event ID, and acknowledge only after a durable receipt. Reject malformed or invalidly signed deliveries. Verify captured state, IDs, amount, and currency before emitting `PaymentCaptured`. Use monotonic transitions so stale provider events cannot regress a captured or refunded state. The draft confirms only while the hold is still active when Booking applies the verified event; a payment recorded before expiry but delivered late is reconciled. Confirm this policy before release. For cancellations and late captures, persist refund intent before calling Razorpay; query uncertain outcomes, prevent refund totals from exceeding the captured amount, and publish verified refund transitions. Reject unmatched or mismatched evidence from the booking path and retain it for operations. [Razorpay webhook validation](https://razorpay.com/docs/webhooks/validate-test/)
+Payments owns durable order and refund identities, provider references, and webhook receipt deduplication. One payment resource per hold provides a stable polling URL. Create the provider order outside the transaction. If the result is ambiguous, enter `ORDER_UNKNOWN` and reconcile by provider reference or supported idempotency semantics before any further financial action. Publish checkout details only when the order is known and the hold remains eligible. Verify signature against raw bytes before parsing, deduplicate by provider account and event ID, and acknowledge only after a durable receipt. Reject malformed or invalidly signed deliveries. Verify captured state, IDs, amount, and currency before emitting `PaymentCaptured`. Use monotonic transitions so stale provider events cannot regress a captured or refunded state. The draft confirms only while the hold is still active when Booking applies the verified event; a payment recorded before expiry but delivered late is reconciled. PS-071 defines the deadline boundary and reconciliation outcomes. For cancellations and late captures, persist refund intent before calling Razorpay; query uncertain outcomes, prevent refund totals from exceeding the captured amount, and publish verified refund transitions. Reject unmatched or mismatched evidence from the booking path and retain it for operations. [Razorpay webhook validation](https://razorpay.com/docs/webhooks/validate-test/)
 
 ## Notifications
 
