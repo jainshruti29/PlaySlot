@@ -70,7 +70,7 @@ sequenceDiagram
     Customer->>Pricing: Quote consecutive sessions
     Pricing-->>Customer: Immutable quote and expiry
     Customer->>Booking: Reserve with quote ID and idempotency key
-    Booking->>DB: Lock court gate and check retry identity
+    Booking->>DB: Acquire scoped receipt, then lock the court for a new request
     Booking->>DB: Expire overdue holds and recheck quote and inventory
     alt Quote valid and all items available
         Booking->>DB: Commit booking, items, hold claim and receipt
@@ -219,3 +219,21 @@ deadline are retained. Failed transactions can be retried on the next scan.
 The V24 partial index covers unreleased booking holds. The counters
 `playslot.booking.expiry.released` and `playslot.booking.expiry.failures`
 report committed releases and failed ticks.
+
+
+## Reservation retries (PS-066)
+
+The reserve command uses the authenticated customer, the `RESERVE` operation
+and the bookings collection as its key scope. The only request field in the
+reservation payload is the immutable quote ID. Its canonical UUID string is
+hashed with SHA-256. Quote ownership is checked before reading or acquiring a
+receipt. The fingerprint format and stored result are compatible with existing
+reservation receipts.
+
+At PostgreSQL `READ COMMITTED`, the receipt insert waits for any transaction
+using the same scoped key. After a winner commits, a separate statement reads
+its receipt. An identical request returns the original booking ID and hold
+deadline, and a different quote yields `IDEMPOTENCY_MISMATCH`. A rollback removes
+the attempted receipt with the booking writes, so a waiting retry can acquire
+the key. A different key still cannot redeem the same quote again. Use the
+checkout hold read for current status and expiry.

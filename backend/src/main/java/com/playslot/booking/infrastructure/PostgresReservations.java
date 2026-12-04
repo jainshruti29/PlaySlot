@@ -49,22 +49,24 @@ class PostgresReservations implements ReservationStore {
     }
 
     @Override
-    public Receipt acquireReceipt(UUID customerId, String key, byte[] hash) {
+    public Optional<Receipt> acquireReceipt(UUID customerId, String key, byte[] hash) {
         int inserted = jdbc.update("""
             INSERT INTO booking.idempotency_records (actor_id, operation, target_id, operation_key, request_hash)
             VALUES (?, 'RESERVE', ?, ?, ?)
             ON CONFLICT (actor_id, operation, target_id, operation_key) DO NOTHING
             """, customerId, RESERVE_COLLECTION, key, hash);
         if (inserted == 1) {
-            return null;
+            return Optional.empty();
         }
-        return jdbc.queryForObject("""
+        // A conflicting insert waits for the first transaction. This separate statement
+        // sees its committed receipt at READ COMMITTED even if the insert snapshot could not.
+        return Optional.of(jdbc.queryForObject("""
             SELECT request_hash, booking_id, response_body->>'holdExpiresAt'
             FROM booking.idempotency_records
             WHERE actor_id = ? AND operation = 'RESERVE' AND target_id = ? AND operation_key = ?
             """, (row, index) -> new Receipt(row.getBytes(1),
                 new Hold(row.getObject(2, UUID.class), Instant.parse(row.getString(3)))),
-            customerId, RESERVE_COLLECTION, key);
+            customerId, RESERVE_COLLECTION, key));
     }
 
     @Override
@@ -164,13 +166,16 @@ class PostgresReservations implements ReservationStore {
 
     @Override
     public void completeReceipt(UUID customerId, String key, Hold hold) {
-        jdbc.update("""
+        int updated = jdbc.update("""
             UPDATE booking.idempotency_records
             SET booking_id = ?, response_status = 201,
                 response_body = jsonb_build_object('bookingId', ?::text, 'holdExpiresAt', ?::text)
             WHERE actor_id = ? AND operation = 'RESERVE' AND target_id = ? AND operation_key = ?
             """, hold.bookingId(), hold.bookingId().toString(), hold.expiresAt().toString(), customerId,
             RESERVE_COLLECTION, key);
+        if (updated != 1) {
+            throw new IllegalStateException("Reservation receipt was not completed");
+        }
     }
 
     private static OffsetDateTime utc(Instant instant) {

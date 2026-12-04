@@ -2164,6 +2164,86 @@ class FlywayMigrationIT {
         throw new AssertionError("Both schedule requests should wait on the same court gate");
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void simultaneousUseOfOneKeyCommitsExactlyOneBooking(boolean samePayload) throws Exception {
+        var fixture = reservationFixture();
+        var firstQuote = reservationQuote(fixture, fixture.slots().getFirst());
+        var secondQuote = samePayload ? firstQuote : reservationQuote(fixture, fixture.slots().get(1));
+        String key = "simultaneous-reserve";
+        var transaction = new TransactionTemplate(transactions);
+
+        try (var workers = Executors.newFixedThreadPool(2)) {
+            var attempts = transaction.execute(status -> {
+                courtGates.lock(List.of(fixture.court()));
+                var first = workers.submit(() -> reservations.reserve(fixture.actor(), key, firstQuote));
+                awaitReservationWait("SELECT court_id FROM booking.court_inventory_gates%");
+                var second = workers.submit(() -> attemptReservation(secondQuote, key));
+                awaitReservationWait("INSERT INTO booking.idempotency_records%");
+                return new ConcurrentReservationAttempts(first, second);
+            });
+
+            var firstHold = attempts.first().get(10, TimeUnit.SECONDS);
+            var secondResult = attempts.second().get(10, TimeUnit.SECONDS);
+            assertThat(secondResult).isEqualTo(samePayload ? firstHold : ReserveSlots.Failure.IDEMPOTENCY_MISMATCH);
+            assertThat(reservations.reserve(fixture.actor(), key, firstQuote)).isEqualTo(firstHold);
+        }
+
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM booking.bookings WHERE court_id = ?",
+            Integer.class, fixture.court())).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM booking.idempotency_records WHERE actor_id = ?",
+            Integer.class, fixture.actor())).isEqualTo(1);
+    }
+
+    @Test
+    void reservationKeysAreScopedToCustomerAndReceiptSurvivesConfirmation() {
+        var fixture = reservationFixture();
+        var quote = reservationQuote(fixture, fixture.slots().getFirst());
+        String key = "customer-scope";
+        var first = reservations.reserve(fixture.actor(), key, quote);
+        UUID other = createUser(UUID.randomUUID() + "@example.test").id();
+        assertThat(attemptReservation(quote, "another-key"))
+            .isEqualTo(ReserveSlots.Failure.QUOTE_USED);
+        assertThatThrownBy(() -> reservations.reserve(other, key, quote))
+            .isInstanceOfSatisfying(ReserveSlots.Rejected.class, error ->
+                assertThat(error.failure()).isEqualTo(ReserveSlots.Failure.INVALID_REQUEST));
+
+        var otherFixture = new ReservationFixture(other, fixture.court(), fixture.sport(), fixture.slots());
+        var second = reservations.reserve(other, key, reservationQuote(otherFixture, fixture.slots().get(1)));
+        assertThat(second.bookingId()).isNotEqualTo(first.bookingId());
+
+        new TransactionTemplate(transactions).executeWithoutResult(status -> confirmBookingHold(first.bookingId()));
+        var expiredQuote = new ReserveSlots.Quote(quote.id(), quote.customerId(), quote.courtId(), quote.sportId(),
+            Instant.EPOCH, quote.items(), quote.cancellationPolicySnapshot());
+        assertThat(reservations.reserve(fixture.actor(), key, expiredQuote)).isEqualTo(first);
+    }
+
+    private void awaitReservationWait(String queryPattern) {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        do {
+            jdbc.execute("SELECT pg_stat_clear_snapshot()");
+            Boolean waiting = jdbc.queryForObject("""
+                SELECT EXISTS (
+                    SELECT 1 FROM pg_stat_activity
+                    WHERE wait_event_type = 'Lock' AND ltrim(query) LIKE ?
+                )
+                """, Boolean.class, queryPattern);
+            if (Boolean.TRUE.equals(waiting)) {
+                return;
+            }
+            try {
+                Thread.sleep(50);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw new AssertionError("Interrupted while waiting for reservation lock", interrupted);
+            }
+        } while (System.nanoTime() < deadline);
+        throw new AssertionError("Reservation did not reach the expected lock");
+    }
+
+    private record ConcurrentReservationAttempts(java.util.concurrent.Future<ReserveSlots.Hold> first,
+                                                 java.util.concurrent.Future<Object> second) {}
+
     @Test
     void concurrentOverlappingReservationsCommitExactlyOneWholeSelection() throws Exception {
         var fixture = reservationFixture();
@@ -2364,8 +2444,12 @@ class FlywayMigrationIT {
         if (!start.await(10, TimeUnit.SECONDS)) {
             throw new AssertionError("Reservation race did not start");
         }
+        return attemptReservation(quote, quote.id().toString());
+    }
+
+    private Object attemptReservation(ReserveSlots.Quote quote, String key) {
         try {
-            return reservations.reserve(quote.customerId(), quote.id().toString(), quote);
+            return reservations.reserve(quote.customerId(), key, quote);
         } catch (ReserveSlots.Rejected error) {
             return error.failure();
         }

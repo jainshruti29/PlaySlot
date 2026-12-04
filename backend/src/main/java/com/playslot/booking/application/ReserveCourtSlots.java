@@ -6,7 +6,6 @@ import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.UUID;
@@ -18,6 +17,7 @@ import com.playslot.booking.application.port.out.ReservationStore;
 import com.playslot.booking.application.port.out.ReservationStore.Line;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
@@ -41,13 +41,26 @@ class ReserveCourtSlots implements ReserveSlots {
     }
 
     @Override
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public Hold reserve(UUID customerId, String key, Quote quote) {
         if (customerId == null || quote == null || !customerId.equals(quote.customerId())
-                || quote.id() == null || quote.courtId() == null || quote.sportId() == null
-                || quote.expiresAt() == null || quote.cancellationPolicySnapshot() == null
-                || key == null || key.isBlank() || !key.equals(key.strip()) || key.length() > 128
-                || quote.items().isEmpty()) {
+                || quote.id() == null || key == null || key.isBlank() || !key.equals(key.strip())
+                || key.length() > 128 || key.indexOf(0) >= 0) {
+            throw new Rejected(Failure.INVALID_REQUEST);
+        }
+
+        byte[] hash = fingerprint(quote.id());
+        var existing = store.acquireReceipt(customerId, key, hash);
+        if (existing.isPresent()) {
+            var receipt = existing.get();
+            if (!MessageDigest.isEqual(hash, receipt.hash())) {
+                throw new Rejected(Failure.IDEMPOTENCY_MISMATCH);
+            }
+            return receipt.hold();
+        }
+
+        if (quote.courtId() == null || quote.sportId() == null || quote.expiresAt() == null
+                || quote.cancellationPolicySnapshot() == null || quote.items().isEmpty()) {
             throw new Rejected(Failure.INVALID_REQUEST);
         }
 
@@ -62,15 +75,6 @@ class ReserveCourtSlots implements ReserveSlots {
         }
         if (total == 0) {
             throw new Rejected(Failure.INVALID_REQUEST);
-        }
-
-        byte[] hash = fingerprint(quote.id());
-        var existing = store.acquireReceipt(customerId, key, hash);
-        if (existing != null) {
-            if (!Arrays.equals(hash, existing.hash())) {
-                throw new Rejected(Failure.IDEMPOTENCY_MISMATCH);
-            }
-            return existing.hold();
         }
 
         gates.lock(List.of(quote.courtId()));

@@ -19,7 +19,7 @@ public interface ReservationStore {
 
     Optional<CustomerHold> customerHold(UUID customerId, UUID bookingId);
 
-    Receipt acquireReceipt(UUID customerId, String key, byte[] hash);
+    Optional<Receipt> acquireReceipt(UUID customerId, String key, byte[] hash);
 
     boolean quoteUsed(UUID quoteId);
 
