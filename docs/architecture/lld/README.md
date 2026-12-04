@@ -304,6 +304,8 @@ The [PS-051 slot inventory LLD](slot-inventory.md) defines the configurable fixe
 
 ## Bookings
 
+The [PS-061 booking engine LLD](booking-engine.md) details the aggregate and booking items, hold lifecycle, retry semantics, and proposed cancellation policy.
+
 ### Components
 
 ```mermaid
