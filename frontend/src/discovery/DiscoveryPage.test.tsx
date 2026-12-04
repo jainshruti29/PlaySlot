@@ -60,6 +60,8 @@ function mockApi(search: (request: URL) => Response | Promise<Response>) {
       switch (request.pathname) {
         case '/actuator/health':
           return Promise.resolve(Response.json({ status: 'UP' }));
+        case '/api/v1/venues/' + venueId + '/availability':
+          return Promise.resolve(Response.json({ courts: [] }));
         case '/api/v1/discovery/sports':
           return Promise.resolve(Response.json([{ id: tennisId, name: 'Tennis' }]));
         case '/api/v1/discovery/venues':
@@ -68,6 +70,7 @@ function mockApi(search: (request: URL) => Response | Promise<Response>) {
           return Promise.resolve(
             Response.json({
               name: venue.name,
+              venueTimeZone: 'Asia/Kolkata',
               address: { line1: '1 Lake Road', locality: 'Bengaluru' },
               indicativePricePaise: venue.indicativePricePaise,
               amenities: ['PARKING'],

@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Link, useParams } from 'react-router';
 import { ApiError } from '../api/client';
 import { fetchVenueDetails, publicPhotoUrl, venueIdPattern } from './discoveryApi';
+import SlotSelection from './SlotSelection';
 
 const currency = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' });
 
@@ -57,6 +58,12 @@ export default function VenueDetailsPage() {
                   : `From ${currency.format(venue.indicativePricePaise / 100)} / hour · Indicative price`}
               </p>
             </header>
+            <SlotSelection
+              key={venueId}
+              venueId={venueId}
+              zone={venue.venueTimeZone}
+              courts={venue.courts}
+            />
             <section aria-labelledby="venue-photos-heading">
               <h2 id="venue-photos-heading">Photos</h2>
               {venue.media.length ? (

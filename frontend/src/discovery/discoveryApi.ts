@@ -118,6 +118,7 @@ export function fetchVenueDetails(venueId: string, signal?: AbortSignal) {
       const address = record(venue.address);
       return {
         name: text(venue.name),
+        venueTimeZone: timeZone(venue.venueTimeZone),
         address: [
           address.line1,
           address.line2,
@@ -150,6 +151,74 @@ export function fetchVenueDetails(venueId: string, signal?: AbortSignal) {
           };
         }),
       };
+    },
+  });
+}
+
+function timeZone(value: unknown): string {
+  const id = text(value);
+  new Intl.DateTimeFormat('en-IN', { timeZone: id });
+  return id;
+}
+
+function instant(value: unknown): string {
+  const timestamp = text(value);
+  if (!timestamp.endsWith('Z') || !Number.isFinite(Date.parse(timestamp))) {
+    throw new Error('Expected a UTC timestamp.');
+  }
+  return timestamp;
+}
+
+export interface AvailableSlot {
+  slotId: string;
+  startsAt: string;
+  endsAt: string;
+  durationMinutes: number;
+  pricePaise: number | null;
+  available: boolean;
+}
+
+export function fetchVenueAvailability(
+  venueId: string,
+  date: string,
+  sportId: string,
+  signal?: AbortSignal,
+) {
+  return apiClient.request(`/venues/${uuid(venueId)}/availability`, {
+    query: { date, sportId: uuid(sportId) },
+    signal,
+    timeoutMs: 10000,
+    decode(value) {
+      const response = record(value);
+      return list(response.courts, (item) => {
+        const court = record(item);
+        return {
+          courtId: uuid(court.courtId),
+          slots: list(court.slots, (item): AvailableSlot => {
+            const slot = record(item);
+            const startsAt = instant(slot.startsAt);
+            const endsAt = instant(slot.endsAt);
+            const durationMinutes = number(slot.durationMinutes);
+            if (
+              Date.parse(endsAt) - Date.parse(startsAt) !== durationMinutes * 60000 ||
+              ![15, 30, 60].includes(durationMinutes)
+            ) {
+              throw new Error('Expected a supported slot duration.');
+            }
+            return {
+              slotId: uuid(slot.slotId),
+              startsAt,
+              endsAt,
+              durationMinutes,
+              pricePaise: slot.pricePaise === null ? null : number(slot.pricePaise),
+              available:
+                slot.available === true &&
+                slot.status === 'AVAILABLE' &&
+                list(slot.sportIds, uuid).includes(sportId),
+            };
+          }),
+        };
+      });
     },
   });
 }

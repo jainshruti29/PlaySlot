@@ -299,6 +299,61 @@
   background: #e7eee7;
 }
 
+.slot-controls {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 240px));
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.slot-controls input {
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 10px;
+  border: 1px solid #788a7d;
+  border-radius: 8px;
+  font: inherit;
+}
+
+.slot-zone {
+  color: var(--muted);
+}
+
+.slot-court {
+  margin-top: 20px;
+}
+
+.slot-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 155px), 1fr));
+  gap: 8px;
+  padding: 0;
+  list-style: none;
+}
+
+.slot-grid button {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-height: 52px;
+}
+
+.slot-picker :is(button, select, input):focus-visible {
+  outline: 3px solid #467255;
+  outline-offset: 2px;
+}
+
+.slot-summary {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 20px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: #edf5ec;
+}
+
 @media (max-width: 1080px) {
   .discovery-controls {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
