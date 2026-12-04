@@ -259,3 +259,28 @@ identifiers, session and hold times, status, venue timezone and exact total
 paise. It omits customer contact data, provider data, policy snapshots and
 internal request metadata. Venue withdrawal leaves historical reservations
 accessible to their authorized readers.
+
+
+## Cancellation workflow (PS-068)
+
+`POST /api/v1/bookings/{bookingId}/cancellations` requires an idempotency key
+and a reason code. The booking customer may cancel a live hold or an eligible
+confirmed online booking. Active venue owners and managers can cancel
+confirmed reservations before the first slot starts. Authorization is checked
+again after acquiring the court gate and before replaying a receipt.
+
+`PLAYSLOT_CANCELLATION_CUSTOMER_CUTOFF_HOURS` defaults to 24 elapsed hours.
+`PLAYSLOT_CANCELLATION_CUSTOMER_ALLOWED` defaults to true for confirmed online
+bookings. New reservations capture both defaults in the immutable policy
+snapshot, with explicit quote policy fields taking precedence. Older snapshots
+without those fields use the configured defaults. A cancellation at the cutoff
+is eligible if the booking has yet to start. An overdue pending hold follows
+expiry and returns a booking state conflict.
+
+The transaction releases the existing claim, marks the booking cancelled,
+writes the immutable audit row, and stores the response with its scoped
+request fingerprint. It also appends `BOOKING_CANCELLED` and, for confirmed
+online bookings, `REFUND_REQUIRED` using unique event identities. The refund
+consumer must resolve the verified capture and refundable amount from payment
+records before calling the provider. A pending cancellation has no known
+capture and leaves any late capture to payment reconciliation.

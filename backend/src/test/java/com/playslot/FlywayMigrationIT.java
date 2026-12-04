@@ -1215,7 +1215,7 @@ class FlywayMigrationIT {
         assertThat(jdbc.queryForList("""
             SELECT version FROM flyway.flyway_schema_history
             WHERE success AND version IS NOT NULL ORDER BY installed_rank
-            """, String.class)).startsWith("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25");
+            """, String.class)).startsWith("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25", "26");
         assertThat(jdbc.queryForList("""
             SELECT extname FROM pg_extension WHERE extname IN ('postgis', 'btree_gist')
             """, String.class)).containsExactlyInAnyOrder("postgis", "btree_gist");
@@ -2167,6 +2167,125 @@ class FlywayMigrationIT {
             Thread.sleep(100);
         } while (System.nanoTime() < deadline);
         throw new AssertionError("Both schedule requests should wait on the same court gate");
+    }
+
+    @Test
+    void simultaneousCancellationRetriesReleaseInventoryAndPersistOneRefundEvent() throws Exception {
+        try (var client = HttpClient.newHttpClient(); var workers = Executors.newFixedThreadPool(2)) {
+            var customer = registerAndLogin(client);
+            var fixture = bookingReadFixture(customer.userId());
+            UUID slot = fixture.slots().getFirst();
+            var hold = reservations.reserve(customer.userId(), "cancel-confirmed-hold", reservationQuote(fixture, slot));
+            new TransactionTemplate(transactions).executeWithoutResult(status -> confirmBookingHold(hold.bookingId()));
+            String route = cancellationRoute(hold.bookingId());
+            String body = "{\"reasonCode\":\"CUSTOMER_REQUEST\"}";
+            var start = new CountDownLatch(1);
+            java.util.concurrent.Callable<HttpResponse<String>> cancel = () -> {
+                if (!start.await(10, TimeUnit.SECONDS)) {
+                    throw new AssertionError("Cancellation workers did not start");
+                }
+                return venueCommand(client, route, customer.access(), "cancel-once", body);
+            };
+            var first = workers.submit(cancel);
+            var second = workers.submit(cancel);
+            start.countDown();
+            var result = first.get(20, TimeUnit.SECONDS);
+            var replay = second.get(20, TimeUnit.SECONDS);
+            assertThat(result.statusCode()).isEqualTo(201);
+            assertThat(replay.statusCode()).isEqualTo(201);
+            assertThat(replay.body()).isEqualTo(result.body());
+            assertThat(JsonPath.<String>read(result.body(), "$.booking.status")).isEqualTo("CANCELLED");
+            assertThat(JsonPath.<Boolean>read(result.body(), "$.refundRequested")).isTrue();
+            assertThat(jdbc.queryForList("""
+                SELECT event_type FROM booking.outbox_events WHERE booking_id = ?
+                """, String.class, hold.bookingId())).containsExactlyInAnyOrder("BOOKING_CANCELLED", "REFUND_REQUIRED");
+            assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM booking.cancellation_audit WHERE booking_id = ? AND actor_id = ?
+                  AND actor_scope = 'CUSTOMER' AND previous_status = 'CONFIRMED' AND refund_required
+                """, Integer.class, hold.bookingId(), customer.userId())).isEqualTo(1);
+            assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM booking.idempotency_records WHERE operation = 'CANCEL' AND target_id = ?
+                """, Integer.class, hold.bookingId())).isEqualTo(1);
+            var mismatch = venueCommand(client, route, customer.access(), "cancel-once", "{\"reasonCode\":\"OTHER\"}");
+            assertThat(mismatch.statusCode()).isEqualTo(409);
+            assertThat(JsonPath.<String>read(mismatch.body(), "$.code")).isEqualTo("IDEMPOTENCY_MISMATCH");
+            assertThat(venueCommand(client, route, customer.access(), "new-key", body).statusCode()).isEqualTo(409);
+
+            var replacement = reservations.reserve(customer.userId(), "after-cancel", reservationQuote(fixture, slot));
+            assertThat(replacement.bookingId()).isNotEqualTo(hold.bookingId());
+        }
+    }
+
+    @Test
+    void cancellationHonorsSnapshotAndVenuePermissions() throws Exception {
+        try (var client = HttpClient.newHttpClient()) {
+            var customer = registerAndLogin(client);
+            var partner = registerAndLogin(client);
+            replacePlatformRole(partner.userId(), "PARTNER");
+            var fixture = bookingReadFixture(customer.userId());
+            var quote = reservationQuote(fixture, fixture.slots().getFirst());
+            var restricted = new ReserveSlots.Quote(quote.id(), quote.customerId(), quote.courtId(), quote.sportId(),
+                quote.expiresAt(), quote.items(), "{\"version\":1,\"customerCutoffHours\":120}");
+            var hold = reservations.reserve(customer.userId(), "cutoff", restricted);
+            new TransactionTemplate(transactions).executeWithoutResult(status -> confirmBookingHold(hold.bookingId()));
+            String route = cancellationRoute(hold.bookingId());
+            String body = "{\"reasonCode\":\"VENUE_UNAVAILABLE\"}";
+            assertThat(venueCommand(client, route, customer.access(), "cutoff", body).statusCode()).isEqualTo(422);
+            assertThat(venueCommand(client, route, partner.access(), "cutoff", body).statusCode()).isEqualTo(404);
+            assertThat(jdbc.queryForObject("""
+                SELECT status FROM booking.bookings WHERE id = ?
+                """, String.class, hold.bookingId())).isEqualTo("CONFIRMED");
+
+            UUID venue = jdbc.queryForObject("SELECT venue_id FROM catalog.courts WHERE id = ?", UUID.class, fixture.court());
+            jdbc.update("""
+                INSERT INTO venue.venue_memberships (venue_id, user_id, venue_role, created_at, updated_at)
+                VALUES (?, ?, 'OPERATOR', now(), now())
+                """, venue, partner.userId());
+            assertThat(venueCommand(client, route, partner.access(), "cutoff", body).statusCode()).isEqualTo(404);
+            jdbc.update("""
+                UPDATE venue.venue_memberships SET venue_role = 'MANAGER', updated_at = now()
+                WHERE venue_id = ? AND user_id = ?
+                """, venue, partner.userId());
+            var cancelled = venueCommand(client, route, partner.access(), "cutoff", body);
+            assertThat(cancelled.statusCode()).isEqualTo(201);
+            assertThat(JsonPath.<Boolean>read(cancelled.body(), "$.refundRequested")).isTrue();
+            assertThat(jdbc.queryForObject("""
+                SELECT actor_scope FROM booking.cancellation_audit WHERE booking_id = ?
+                """, String.class, hold.bookingId())).isEqualTo("VENUE");
+        }
+    }
+
+    @Test
+    void pendingCancellationQueuesNoRefundAndOverdueHoldExpiresInstead() throws Exception {
+        try (var client = HttpClient.newHttpClient()) {
+            var customer = registerAndLogin(client);
+            var fixture = bookingReadFixture(customer.userId());
+            var pending = reservations.reserve(customer.userId(), "pending-cancellation",
+                reservationQuote(fixture, fixture.slots().getFirst()));
+            String body = "{\"reasonCode\":\"CUSTOMER_REQUEST\"}";
+            var result = venueCommand(client, cancellationRoute(pending.bookingId()), customer.access(), "pending", body);
+            assertThat(result.statusCode()).isEqualTo(201);
+            assertThat(JsonPath.<Boolean>read(result.body(), "$.refundRequested")).isFalse();
+            assertThat(jdbc.queryForList("""
+                SELECT event_type FROM booking.outbox_events WHERE booking_id = ?
+                """, String.class, pending.bookingId())).containsExactly("BOOKING_CANCELLED");
+
+            var due = seedExpiredHold(fixture, fixture.slots().get(1));
+            var expired = venueCommand(client, cancellationRoute(due.bookingId()), customer.access(), "expired", body);
+            assertThat(expired.statusCode()).isEqualTo(409);
+            assertThat(jdbc.queryForObject("SELECT status FROM booking.bookings WHERE id = ?", String.class, due.bookingId()))
+                .isEqualTo("EXPIRED");
+            assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM booking.outbox_events WHERE booking_id = ?
+                """, Integer.class, due.bookingId())).isZero();
+            assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM booking.court_claims WHERE id = ? AND released_at IS NOT NULL
+                """, Integer.class, due.claimId())).isEqualTo(1);
+        }
+    }
+
+    private static String cancellationRoute(UUID bookingId) {
+        return "/api/v1/bookings/" + bookingId + "/cancellations";
     }
 
     @Test

@@ -21,4 +21,11 @@ class CheckVenueBookingAccess implements VenueBookingAccess {
     public boolean canReadReservations(UUID actorId, UUID venueId) {
         return memberships.currentMembership(venueId, actorId).filter(READERS::contains).isPresent();
     }
+
+    @Override
+    public boolean canCancelReservations(UUID actorId, UUID venueId, boolean lockMembership) {
+        var membership = lockMembership ? memberships.membership(venueId, actorId)
+            : memberships.currentMembership(venueId, actorId);
+        return membership.filter(role -> "OWNER".equals(role) || "MANAGER".equals(role)).isPresent();
+    }
 }

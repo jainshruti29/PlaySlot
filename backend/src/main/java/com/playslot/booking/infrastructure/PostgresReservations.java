@@ -14,6 +14,7 @@ import com.playslot.booking.application.port.in.ReserveSlots.Hold;
 import com.playslot.booking.application.port.in.ReserveSlots.Quote;
 import com.playslot.booking.application.port.in.ReserveSlots.Rejected;
 import com.playslot.booking.application.port.out.ReservationStore;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -26,9 +27,15 @@ class PostgresReservations implements ReservationStore {
 
     private static final UUID RESERVE_COLLECTION = new UUID(0, 0);
     private final JdbcTemplate jdbc;
+    private final int customerCutoffHours;
+    private final boolean customerCancellationAllowed;
 
-    PostgresReservations(JdbcTemplate jdbc) {
+    PostgresReservations(JdbcTemplate jdbc,
+                         @Value("${playslot.booking.cancellation.customer-cutoff-hours}") int customerCutoffHours,
+                         @Value("${playslot.booking.cancellation.customer-allowed}") boolean customerCancellationAllowed) {
         this.jdbc = jdbc;
+        this.customerCutoffHours = customerCutoffHours;
+        this.customerCancellationAllowed = customerCancellationAllowed;
     }
 
     @Override
@@ -134,10 +141,13 @@ class PostgresReservations implements ReservationStore {
             int written = jdbc.update("""
                 INSERT INTO booking.bookings (id, court_id, sport_id, customer_user_id, created_by, quote_id,
                     channel, status, starts_at, ends_at, total_paise, cancellation_policy_snapshot, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, 'CUSTOMER', 'PENDING_PAYMENT', ?, ?, ?, CAST(? AS jsonb), ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, 'CUSTOMER', 'PENDING_PAYMENT', ?, ?, ?,
+                    jsonb_build_object('customerCutoffHours', ?::integer, 'customerCancellationAllowed', ?::boolean)
+                        || CAST(? AS jsonb), ?, ?)
                 ON CONFLICT (quote_id) DO NOTHING
                 """, id, quote.courtId(), quote.sportId(), quote.customerId(), quote.customerId(), quote.id(),
-                start, end, total, quote.cancellationPolicySnapshot(), utc(now), utc(now));
+                start, end, total, customerCutoffHours, customerCancellationAllowed,
+                quote.cancellationPolicySnapshot(), utc(now), utc(now));
             if (written == 0) {
                 throw new Rejected(Failure.QUOTE_USED);
             }

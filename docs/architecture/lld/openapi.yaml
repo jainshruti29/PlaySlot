@@ -1793,7 +1793,7 @@ paths:
     post:
       tags: ["Bookings"]
       operationId: "cancelBooking"
-      description: "A customer owner or authorized venue operator requests cancellation. An accepted cancellation releases inventory transactionally and can queue a refund."
+      description: "The booking customer or an active owner or manager of the venue requests cancellation. An accepted cancellation releases inventory and records refund work for confirmed online bookings. Reusing the same key and reason replays the original response."
       parameters:
         - $ref: "#/components/parameters/BookingId"
         - $ref: "#/components/parameters/IdempotencyKey"
@@ -1819,7 +1819,7 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
-          description: "Request conflicts with current state. Codes: IDEMPOTENCY_MISMATCH, REQUEST_IN_PROGRESS, BOOKING_STATE_CONFLICT."
+          description: "Request conflicts with current state. Codes: IDEMPOTENCY_MISMATCH, BOOKING_STATE_CONFLICT."
           content:
             "application/problem+json":
               schema:
@@ -1830,11 +1830,6 @@ paths:
                     title: "Request conflicts with current state."
                     status: 409
                     code: "IDEMPOTENCY_MISMATCH"
-                REQUEST_IN_PROGRESS:
-                  value:
-                    title: "Request conflicts with current state."
-                    status: 409
-                    code: "REQUEST_IN_PROGRESS"
                 BOOKING_STATE_CONFLICT:
                   value:
                     title: "Request conflicts with current state."
