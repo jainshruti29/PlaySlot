@@ -11,6 +11,7 @@ import com.playslot.payment.application.port.out.OrderProvider;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import com.playslot.payment.application.port.out.CaptureLookup;
 import tools.jackson.databind.json.JsonMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -53,6 +54,39 @@ class RazorpayOrderProviderTest {
             assertThat(sent.path("currency").asText()).isEqualTo("INR");
             assertThat(sent.path("receipt").asText()).isEqualTo(operation.toString());
             assertThat(sent.path("partial_payment").asBoolean(true)).isFalse();
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"captured", "authorized"})
+    void verifiesCaptureUsingProviderPaymentLookup(String status) throws Exception {
+        var requestMethod = new AtomicReference<String>();
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/v1/payments/pay_fixture", exchange -> {
+            try (exchange) {
+                requestMethod.set(exchange.getRequestMethod());
+                byte[] payload = """
+                    {"entity":"payment","id":"pay_fixture","order_id":"order_fixture","status":"%s",
+                     "amount":75025,"amount_refunded":0,"currency":"INR"}
+                    """.formatted(status).getBytes(StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(200, payload.length);
+                exchange.getResponseBody().write(payload);
+            }
+        });
+        server.start();
+        try (var client = HttpClient.newHttpClient()) {
+            var adapter = new RazorpayOrderProvider(client,
+                URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/v1/orders"),
+                JsonMapper.builder().build(), "rzp_test_fixture", "fixture-secret");
+            var found = adapter.fetchCapture("pay_fixture", "order_fixture");
+            if ("captured".equals(status)) {
+                assertThat(found).contains(new CaptureLookup.Verified("pay_fixture", "order_fixture", 75025, "INR", 0));
+            } else {
+                assertThat(found).isEmpty();
+            }
+            assertThat(requestMethod.get()).isEqualTo("GET");
         } finally {
             server.stop(0);
         }

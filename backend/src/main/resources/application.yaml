@@ -41,6 +41,9 @@ playslot:
       enabled: "${PLAYSLOT_RAZORPAY_ENABLED:false}"
       key-id: "${PLAYSLOT_RAZORPAY_KEY_ID:}"
       key-secret: "${PLAYSLOT_RAZORPAY_KEY_SECRET:}"
+      capture-scheduling:
+        enabled: "${PLAYSLOT_RAZORPAY_CAPTURE_SCHEDULING_ENABLED:true}"
+        delay-ms: "${PLAYSLOT_RAZORPAY_CAPTURE_DELAY_MS:5000}"
       webhook:
         enabled: "${PLAYSLOT_RAZORPAY_WEBHOOK_ENABLED:false}"
         account-id: "${PLAYSLOT_RAZORPAY_WEBHOOK_ACCOUNT_ID:}"

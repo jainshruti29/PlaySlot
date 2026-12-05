@@ -222,3 +222,32 @@ confirmation and booking transitions are separate processing steps, so
 delivery order cannot change booking or payment state at ingress.
 
 [Razorpay webhook signature and delivery guidance](https://razorpay.com/docs/webhooks/validate-test)
+
+
+## Verified capture confirmation (PS-076)
+
+The sandbox worker consumes due `payment.captured` and `order.paid`
+receipts. It fetches payment facts directly from Razorpay, scoped to the
+configured Test Mode account. For an order-only receipt, it checks the
+payments for that order. Provider calls complete before database write locks
+are acquired. A receipt without established capture evidence retries on a
+30-second schedule and opens a review case on exhaustion.
+
+The write transaction locks the physical court before payment rows. It
+checks provider identity and expected amount, records the capture, and asks
+Booking to apply it. Booking compares the capture against its immutable
+total and verifies that the original claim is still live. A successful
+transaction converts that claim, confirms the booking, records the applied
+capture, and emits `BOOKING_CONFIRMED`. One booking can apply one capture.
+
+If expiry wins, a capture is retained and a reconciliation case is opened.
+An extra, mismatched or already-refunded capture also routes to review.
+Review cases link to the original receipt and to a capture when available.
+The worker does not issue refunds. If V23 detects expiry during the
+confirmation statement, PostgreSQL rolls back the attempted confirmation
+and the receipt remains eligible for a later pass.
+
+When sandbox payments and webhook ingress are enabled, the worker runs every
+five seconds by default. Set `PLAYSLOT_RAZORPAY_CAPTURE_DELAY_MS` to change the
+delay or `PLAYSLOT_RAZORPAY_CAPTURE_SCHEDULING_ENABLED=false` to disable background
+processing. [Razorpay payment lookup](https://razorpay.com/docs/api/payments/fetch-with-id/)

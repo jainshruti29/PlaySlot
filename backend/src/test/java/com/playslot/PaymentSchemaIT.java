@@ -11,13 +11,18 @@ import java.util.HexFormat;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import java.util.List;
+import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
+import com.playslot.booking.application.port.in.ExpireBookingHolds;
+import com.playslot.payment.application.port.in.ProcessPaymentCaptures;
 import com.playslot.payment.application.port.in.SandboxPaymentOrders;
+import com.playslot.payment.application.port.out.CaptureLookup;
 import com.playslot.payment.application.port.out.OrderProvider;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -53,6 +58,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
     "playslot.payment.razorpay.key-id=rzp_test_fixture",
     "playslot.payment.razorpay.key-secret=fixture-only",
     "playslot.payment.razorpay.webhook.enabled=true",
+    "playslot.payment.razorpay.capture-scheduling.enabled=false",
     "playslot.payment.razorpay.webhook.account-id=acc_fixture",
     "playslot.payment.razorpay.webhook.secret=fixture-webhook",
     "playslot.payment.razorpay.webhook.previous-secret=fixture-previous"
@@ -77,6 +83,8 @@ class PaymentSchemaIT {
 
     @Autowired private SandboxPaymentOrders sandboxOrders;
     @Autowired private FakeOrders fakeOrders;
+    @Autowired private ProcessPaymentCaptures captureWorker;
+    @Autowired private ExpireBookingHolds expiry;
 
     @TestConfiguration(proxyBeanMethods = false)
     static class FakeProviderConfiguration {
@@ -87,8 +95,14 @@ class PaymentSchemaIT {
         }
     }
 
-    static final class FakeOrders implements OrderProvider {
+    static final class FakeOrders implements OrderProvider, CaptureLookup {
         private final AtomicInteger requests = new AtomicInteger();
+        private final ConcurrentHashMap<String, Verified> captures = new ConcurrentHashMap<>();
+
+        @Override
+        public Optional<Verified> fetchCapture(String paymentId, String orderId) {
+            return paymentId == null ? Optional.empty() : Optional.ofNullable(captures.get(paymentId));
+        }
 
         @Override
         public String publicKey() {
@@ -104,6 +118,108 @@ class PaymentSchemaIT {
     }
 
     @LocalServerPort private int port;
+
+    @Test
+    void verifiedCaptureConfirmsOnceAndMismatchedAmountDoesNotConfirm() throws Exception {
+        var timely = checkoutOrder(false);
+        var mismatch = checkoutOrder(false);
+        try (var client = HttpClient.newHttpClient()) {
+            captureEvent(client, timely, "evt_timely_ps076", "pay_timely076", 1500);
+            captureEvent(client, timely, "evt_replay_ps076", "pay_timely076", 1500);
+            captureEvent(client, mismatch, "evt_mismatch_ps076", "pay_mismatch076", 1499);
+            captureWorker.processDue();
+        }
+        assertThat(bookingState(timely.booking())).isEqualTo("CONFIRMED");
+        assertThat(jdbc.queryForObject("""
+            SELECT kind FROM booking.court_claims WHERE booking_id = ? AND released_at IS NULL
+            """, String.class, timely.booking())).isEqualTo("BOOKED");
+        assertThat(jdbc.queryForObject("""
+            SELECT count(*) FROM booking.capture_applications WHERE booking_id = ?
+            """, Integer.class, timely.booking())).isEqualTo(1);
+        assertThat(jdbc.queryForObject("""
+            SELECT count(*) FROM booking.outbox_events
+            WHERE booking_id = ? AND event_type = 'BOOKING_CONFIRMED'
+            """, Integer.class, timely.booking())).isEqualTo(1);
+        assertThat(bookingState(mismatch.booking())).isEqualTo("PENDING_PAYMENT");
+        assertThat(reconciliation("evt_mismatch_ps076")).isEqualTo("AMOUNT_MISMATCH");
+    }
+
+    @Test
+    void lateCaptureRacingExpiryQueuesReconciliationAndPreservesReplacementClaim() throws Exception {
+        var expired = checkoutOrder(true);
+        try (var client = HttpClient.newHttpClient(); var workers = Executors.newFixedThreadPool(2)) {
+            captureEvent(client, expired, "evt_late_ps076", "pay_late076", 1500);
+            var start = new CountDownLatch(1);
+            var confirm = workers.submit(() -> {
+                assertThat(start.await(15, TimeUnit.SECONDS)).isTrue();
+                captureWorker.processDue();
+                return true;
+            });
+            var expire = workers.submit(() -> {
+                assertThat(start.await(15, TimeUnit.SECONDS)).isTrue();
+                return expiry.expireNext();
+            });
+            start.countDown();
+            confirm.get(30, TimeUnit.SECONDS);
+            expire.get(30, TimeUnit.SECONDS);
+            assertThat(bookingState(expired.booking())).isEqualTo("EXPIRED");
+            assertThat(reconciliation("evt_late_ps076")).isEqualTo("HOLD_UNAVAILABLE");
+
+            UUID replacement = UUID.randomUUID();
+            jdbc.update("""
+                INSERT INTO booking.court_claims (id, court_id, kind, starts_at, ends_at)
+                SELECT ?, court_id, 'MAINTENANCE', starts_at, ends_at FROM booking.bookings WHERE id = ?
+                """, replacement, expired.booking());
+            captureEvent(client, expired, "evt_late_replay076", "pay_late076", 1500);
+            captureWorker.processDue();
+            assertThat(jdbc.queryForList("""
+                SELECT c.id FROM booking.court_claims c JOIN booking.bookings b ON b.court_id = c.court_id
+                WHERE b.id = ? AND c.released_at IS NULL
+                """, UUID.class, expired.booking())).containsExactly(replacement);
+            assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM booking.capture_applications WHERE booking_id = ?
+                """, Integer.class, expired.booking())).isZero();
+            assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM payment.capture_reconciliation r JOIN payment.payment_attempts a
+                    ON a.id = r.payment_attempt_id WHERE a.provider_payment_id = 'pay_late076'
+                """, Integer.class)).isEqualTo(1);
+        }
+    }
+
+    private CaptureOrder checkoutOrder(boolean expired) {
+        UUID booking = booking(expired);
+        jdbc.update("""
+            INSERT INTO payment.provider_accounts (id, provider_code, merchant_reference)
+            VALUES (?, 'RAZORPAY', 'rzp_test_fixture') ON CONFLICT (provider_code, merchant_reference) DO NOTHING
+            """, UUID.randomUUID());
+        String orderRef = "order_" + UUID.randomUUID().toString().replace("-", "");
+        jdbc.update("""
+            INSERT INTO payment.payment_orders
+                (id, booking_id, provider_account_id, order_operation_id, provider_order_id, amount_paise, status)
+            SELECT ?, ?, id, ?, ?, 1500, 'ORDER_READY'
+            FROM payment.provider_accounts WHERE provider_code = 'RAZORPAY' AND merchant_reference = 'rzp_test_fixture'
+            """, UUID.randomUUID(), booking, UUID.randomUUID(), orderRef);
+        return new CaptureOrder(booking, orderRef);
+    }
+
+    private void captureEvent(HttpClient client, CaptureOrder order, String eventId, String payment, long amount)
+            throws Exception {
+        fakeOrders.captures.put(payment, new CaptureLookup.Verified(payment, order.reference(), amount, "INR", 0));
+        String body = webhookBody("payment.captured").replace("pay_fixture", payment)
+            .replace("order_shared", order.reference());
+        assertThat(sendWebhook(client, eventId, body, sign(body, "fixture-webhook"))).isEqualTo(204);
+    }
+
+    private String bookingState(UUID booking) {
+        return jdbc.queryForObject("SELECT status FROM booking.bookings WHERE id = ?", String.class, booking);
+    }
+
+    private String reconciliation(String event) {
+        return jdbc.queryForObject("SELECT reason_code FROM payment.capture_reconciliation WHERE provider_event_id = ?",
+            String.class, event);
+    }
+
+    private record CaptureOrder(UUID booking, String reference) {}
 
     @Test
     void webhookRequiresSignatureOverExactBytesAndMatchingAccount() throws Exception {
@@ -390,6 +506,10 @@ class PaymentSchemaIT {
     }
 
     private UUID booking() {
+        return booking(false);
+    }
+
+    private UUID booking(boolean expired) {
         UUID venue = UUID.randomUUID();
         UUID court = UUID.randomUUID();
         UUID slot = UUID.randomUUID();
@@ -431,13 +551,13 @@ class PaymentSchemaIT {
                 """, booking, slot);
             jdbc.update("""
                 INSERT INTO booking.court_claims (id, court_id, kind, starts_at, ends_at, hold_expires_at, booking_id)
-                SELECT ?, court_id, 'HELD', starts_at, ends_at, now() + interval '5 minutes', ?
+                SELECT ?, court_id, 'HELD', starts_at, ends_at, now() + CAST(? AS interval), ?
                 FROM availability.slots WHERE id = ?
-                """, claim, booking, slot);
+                """, claim, expired ? "-5 minutes" : "5 minutes", booking, slot);
             jdbc.update("""
-                INSERT INTO booking.slot_holds (booking_id, claim_id, expires_at)
-                VALUES (?, ?, now() + interval '5 minutes')
-                """, booking, claim);
+                INSERT INTO booking.slot_holds (booking_id, claim_id, expires_at, created_at)
+                VALUES (?, ?, now() + CAST(? AS interval), now() - interval '10 minutes')
+                """, booking, claim, expired ? "-5 minutes" : "5 minutes");
         });
         return booking;
     }

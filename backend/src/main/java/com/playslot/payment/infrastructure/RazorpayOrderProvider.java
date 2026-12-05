@@ -9,8 +9,10 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Base64;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
+import com.playslot.payment.application.port.out.CaptureLookup;
 import com.playslot.payment.application.port.out.OrderProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -19,7 +21,7 @@ import tools.jackson.databind.ObjectMapper;
 
 @Component
 @ConditionalOnProperty(name = "playslot.payment.razorpay.enabled", havingValue = "true")
-final class RazorpayOrderProvider implements OrderProvider {
+final class RazorpayOrderProvider implements OrderProvider, CaptureLookup {
     private static final URI ORDERS = URI.create("https://api.razorpay.com/v1/orders");
     private final HttpClient client;
     private final URI endpoint;
@@ -79,5 +81,60 @@ final class RazorpayOrderProvider implements OrderProvider {
         } catch (IOException | tools.jackson.core.JacksonException failure) {
             throw new Uncertain();
         }
+    }
+
+    @Override
+    public Optional<Verified> fetchCapture(String paymentId, String orderId) {
+        if (paymentId != null) {
+            if (!paymentId.matches("pay_[a-zA-Z0-9]{1,154}")) throw new Uncertain();
+            var result = fetch("payments/" + paymentId);
+            if (!paymentId.equals(result.path("id").asText())) throw new Uncertain();
+            return capture(result);
+        }
+        if (orderId == null || !orderId.matches("order_[a-zA-Z0-9]{1,154}")) throw new Uncertain();
+        var items = fetch("orders/" + orderId + "/payments").path("items");
+        if (!items.isArray()) throw new Uncertain();
+        Verified found = null;
+        for (var payment : items) {
+            var capture = capture(payment);
+            if (capture.isPresent()) {
+                if (found != null || !orderId.equals(capture.get().orderId())) throw new Uncertain();
+                found = capture.get();
+            }
+        }
+        return Optional.ofNullable(found);
+    }
+
+    private tools.jackson.databind.JsonNode fetch(String path) {
+        var request = HttpRequest.newBuilder(endpoint.resolve(path)).timeout(Duration.ofSeconds(8))
+            .header("Authorization", authorization).header("Accept", "application/json").GET().build();
+        try {
+            var result = client.send(request, HttpResponse.BodyHandlers.ofString());
+            if (result.statusCode() / 100 != 2) throw new Uncertain();
+            return json.readTree(result.body());
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new Uncertain();
+        } catch (IOException | tools.jackson.core.JacksonException invalid) {
+            throw new Uncertain();
+        }
+    }
+
+    private static Optional<Verified> capture(tools.jackson.databind.JsonNode node) {
+        if (!"payment".equals(node.path("entity").asText())) throw new Uncertain();
+        String status = node.path("status").asText();
+        if (!"captured".equals(status) && !"refunded".equals(status)) return Optional.empty();
+        String payment = node.path("id").asText("");
+        String order = node.path("order_id").asText("");
+        String currency = node.path("currency").asText("");
+        long amount = node.path("amount").asLong(-1);
+        long refunded = node.path("amount_refunded").asLong(-1);
+        if (!payment.matches("pay_[a-zA-Z0-9]{1,154}") || !order.matches("order_[a-zA-Z0-9]{1,154}")
+                || !currency.matches("[A-Z]{3}") || !node.path("amount").isIntegralNumber()
+                || !node.path("amount_refunded").isIntegralNumber() || amount <= 0 || amount > 9007199254740991L
+                || refunded < 0 || refunded > amount || ("refunded".equals(status) && refunded == 0)) {
+            throw new Uncertain();
+        }
+        return Optional.of(new Verified(payment, order, amount, currency, refunded));
     }
 }
