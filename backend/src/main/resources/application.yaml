@@ -41,6 +41,9 @@ playslot:
       enabled: "${PLAYSLOT_RAZORPAY_ENABLED:false}"
       key-id: "${PLAYSLOT_RAZORPAY_KEY_ID:}"
       key-secret: "${PLAYSLOT_RAZORPAY_KEY_SECRET:}"
+      refund-scheduling:
+        enabled: "${PLAYSLOT_RAZORPAY_REFUND_SCHEDULING_ENABLED:true}"
+        delay-ms: "${PLAYSLOT_RAZORPAY_REFUND_DELAY_MS:10000}"
       capture-scheduling:
         enabled: "${PLAYSLOT_RAZORPAY_CAPTURE_SCHEDULING_ENABLED:true}"
         delay-ms: "${PLAYSLOT_RAZORPAY_CAPTURE_DELAY_MS:5000}"
@@ -54,6 +57,7 @@ playslot:
     cancellation:
       customer-cutoff-hours: "${PLAYSLOT_CANCELLATION_CUSTOMER_CUTOFF_HOURS:24}"
       customer-allowed: "${PLAYSLOT_CANCELLATION_CUSTOMER_ALLOWED:true}"
+      refund-basis-points: "${PLAYSLOT_CANCELLATION_REFUND_BASIS_POINTS:10000}"
     expiry:
       enabled: "${PLAYSLOT_BOOKING_EXPIRY_ENABLED:true}"
       delay-ms: "${PLAYSLOT_BOOKING_EXPIRY_DELAY_MS:30000}"

@@ -19,11 +19,14 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
+import com.playslot.booking.application.port.in.CancelBooking;
 import com.playslot.booking.application.port.in.ExpireBookingHolds;
 import com.playslot.payment.application.port.in.ProcessPaymentCaptures;
+import com.playslot.payment.application.port.in.ProcessRefunds;
 import com.playslot.payment.application.port.in.SandboxPaymentOrders;
 import com.playslot.payment.application.port.out.CaptureLookup;
 import com.playslot.payment.application.port.out.OrderProvider;
+import com.playslot.payment.application.port.out.RefundProvider;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.web.server.LocalServerPort;
@@ -59,6 +62,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
     "playslot.payment.razorpay.key-secret=fixture-only",
     "playslot.payment.razorpay.webhook.enabled=true",
     "playslot.payment.razorpay.capture-scheduling.enabled=false",
+    "playslot.payment.razorpay.refund-scheduling.enabled=false",
     "playslot.payment.razorpay.webhook.account-id=acc_fixture",
     "playslot.payment.razorpay.webhook.secret=fixture-webhook",
     "playslot.payment.razorpay.webhook.previous-secret=fixture-previous"
@@ -85,6 +89,8 @@ class PaymentSchemaIT {
     @Autowired private FakeOrders fakeOrders;
     @Autowired private ProcessPaymentCaptures captureWorker;
     @Autowired private ExpireBookingHolds expiry;
+    @Autowired private CancelBooking cancellations;
+    @Autowired private ProcessRefunds refunds;
 
     @TestConfiguration(proxyBeanMethods = false)
     static class FakeProviderConfiguration {
@@ -95,9 +101,25 @@ class PaymentSchemaIT {
         }
     }
 
-    static final class FakeOrders implements OrderProvider, CaptureLookup {
+    static final class FakeOrders implements OrderProvider, CaptureLookup, RefundProvider {
         private final AtomicInteger requests = new AtomicInteger();
         private final ConcurrentHashMap<String, Verified> captures = new ConcurrentHashMap<>();
+
+        private final ConcurrentHashMap<String, java.util.List<UUID>> refundOperations = new ConcurrentHashMap<>();
+
+        @Override
+        public Result submit(String paymentId, UUID operationId, long amountPaise, String currency) {
+            var submitted = refundOperations.computeIfAbsent(paymentId, key -> new java.util.concurrent.CopyOnWriteArrayList<>());
+            submitted.add(operationId);
+            if ("pay_partial077".equals(paymentId) && submitted.size() == 1) throw new Uncertain();
+            return new Result("rfnd_" + operationId.toString().replace("-", ""),
+                "pay_full077".equals(paymentId) ? State.FAILED : State.SUBMITTED);
+        }
+
+        @Override
+        public Result fetchRefund(String paymentId, String refundId, long amountPaise, String currency) {
+            return new Result(refundId, State.SUCCEEDED);
+        }
 
         @Override
         public Optional<Verified> fetchCapture(String paymentId, String orderId) {
@@ -118,6 +140,71 @@ class PaymentSchemaIT {
     }
 
     @LocalServerPort private int port;
+
+    @Test
+    void processesFullAndPartialCancellationRefundsAndReusesOperationAfterTimeout() throws Exception {
+        var full = checkoutOrder(false);
+        var partial = checkoutOrder(false, 5000);
+        try (var client = HttpClient.newHttpClient()) {
+            captureEvent(client, full, "evt_full_ps077", "pay_full077", 1500);
+            captureEvent(client, partial, "evt_partial_ps077", "pay_partial077", 1500);
+            captureWorker.processDue();
+        }
+        assertThat(bookingState(full.booking())).isEqualTo("CONFIRMED");
+        assertThat(bookingState(partial.booking())).isEqualTo("CONFIRMED");
+        cancelAsCustomer(full.booking());
+        cancelAsCustomer(partial.booking());
+
+        refunds.processDue();
+        assertThat(refundState("pay_full077")).isEqualTo(new RefundState(1500, "FAILED"));
+        assertThat(refundState("pay_partial077")).isEqualTo(new RefundState(750, "UNKNOWN"));
+
+        makeRefundDue("pay_partial077");
+        refunds.processDue();
+        assertThat(refundState("pay_partial077")).isEqualTo(new RefundState(750, "SUBMITTED"));
+
+        makeRefundDue("pay_partial077");
+        refunds.processDue();
+        refunds.processDue();
+        assertThat(refundState("pay_partial077")).isEqualTo(new RefundState(750, "SUCCEEDED"));
+        var submitted = fakeOrders.refundOperations.get("pay_partial077");
+        assertThat(submitted).hasSize(2);
+        assertThat(submitted.getFirst()).isEqualTo(submitted.getLast());
+        assertThat(fakeOrders.refundOperations.get("pay_full077")).hasSize(1);
+    }
+
+    private void cancelAsCustomer(UUID booking) {
+        UUID actor = jdbc.queryForObject("SELECT customer_user_id FROM booking.bookings WHERE id = ?", UUID.class, booking);
+        var context = SecurityContextHolder.createEmptyContext();
+        context.setAuthentication(new JwtAuthenticationToken(
+            Jwt.withTokenValue("fixture").header("alg", "HS256").subject(actor.toString()).build(),
+            List.of(new SimpleGrantedAuthority("ROLE_CUSTOMER"))));
+        SecurityContextHolder.setContext(context);
+        try {
+            assertThat(cancellations.cancel(actor, booking, "refund-fixture", CancelBooking.Reason.CUSTOMER_REQUEST)
+                .refundRequested()).isTrue();
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
+    }
+
+    private RefundState refundState(String payment) {
+        var found = jdbc.query("""
+            SELECT r.amount_paise, r.status FROM payment.refunds r JOIN payment.payment_attempts a
+                ON a.id = r.payment_attempt_id WHERE a.provider_payment_id = ?
+            """, (row, index) -> new RefundState(row.getLong(1), row.getString(2)), payment);
+        assertThat(found).hasSize(1);
+        return found.getFirst();
+    }
+
+    private void makeRefundDue(String payment) {
+        jdbc.update("""
+            UPDATE payment.refunds r SET next_dispatch_at = now()
+            FROM payment.payment_attempts a WHERE a.id = r.payment_attempt_id AND a.provider_payment_id = ?
+            """, payment);
+    }
+
+    private record RefundState(long amount, String status) {}
 
     @Test
     void verifiedCaptureConfirmsOnceAndMismatchedAmountDoesNotConfirm() throws Exception {
@@ -187,7 +274,11 @@ class PaymentSchemaIT {
     }
 
     private CaptureOrder checkoutOrder(boolean expired) {
-        UUID booking = booking(expired);
+        return checkoutOrder(expired, 10000);
+    }
+
+    private CaptureOrder checkoutOrder(boolean expired, int refundBasisPoints) {
+        UUID booking = booking(expired, refundBasisPoints);
         jdbc.update("""
             INSERT INTO payment.provider_accounts (id, provider_code, merchant_reference)
             VALUES (?, 'RAZORPAY', 'rzp_test_fixture') ON CONFLICT (provider_code, merchant_reference) DO NOTHING
@@ -506,10 +597,10 @@ class PaymentSchemaIT {
     }
 
     private UUID booking() {
-        return booking(false);
+        return booking(false, 10000);
     }
 
-    private UUID booking(boolean expired) {
+    private UUID booking(boolean expired, int refundBasisPoints) {
         UUID venue = UUID.randomUUID();
         UUID court = UUID.randomUUID();
         UUID slot = UUID.randomUUID();
@@ -537,14 +628,14 @@ class PaymentSchemaIT {
             jdbc.update("INSERT INTO booking.court_inventory_gates (court_id, created_at) VALUES (?, now())", court);
             jdbc.update("""
                 INSERT INTO availability.slots (id, court_id, starts_at, ends_at)
-                VALUES (?, ?, now() + interval '1 day', now() + interval '25 hours')
+                VALUES (?, ?, now() + interval '2 days', now() + interval '49 hours')
                 """, slot, court);
             jdbc.update("""
                 INSERT INTO booking.bookings (id, court_id, sport_id, customer_user_id, created_by,
                     quote_id, channel, status, starts_at, ends_at, total_paise, cancellation_policy_snapshot)
                 SELECT ?, court_id, ?, ?, ?, ?, 'CUSTOMER', 'PENDING_PAYMENT', starts_at, ends_at, 1500,
-                    '{"version":1}' FROM availability.slots WHERE id = ?
-                """, booking, sport, owner, owner, UUID.randomUUID(), slot);
+                    jsonb_build_object('version', 1, 'refundBasisPoints', ?::integer) FROM availability.slots WHERE id = ?
+                """, booking, sport, owner, owner, UUID.randomUUID(), refundBasisPoints, slot);
             jdbc.update("""
                 INSERT INTO booking.booking_items (booking_id, court_id, item_no, slot_id, starts_at, ends_at, amount_paise)
                 SELECT ?, court_id, 1, id, starts_at, ends_at, 1500 FROM availability.slots WHERE id = ?

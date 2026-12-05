@@ -29,13 +29,19 @@ class PostgresReservations implements ReservationStore {
     private final JdbcTemplate jdbc;
     private final int customerCutoffHours;
     private final boolean customerCancellationAllowed;
+    private final int refundBasisPoints;
 
     PostgresReservations(JdbcTemplate jdbc,
                          @Value("${playslot.booking.cancellation.customer-cutoff-hours}") int customerCutoffHours,
-                         @Value("${playslot.booking.cancellation.customer-allowed}") boolean customerCancellationAllowed) {
+                         @Value("${playslot.booking.cancellation.customer-allowed}") boolean customerCancellationAllowed,
+                         @Value("${playslot.booking.cancellation.refund-basis-points}") int refundBasisPoints) {
+        if (refundBasisPoints < 0 || refundBasisPoints > 10000) {
+            throw new IllegalArgumentException("Customer refund basis points must be between 0 and 10000");
+        }
         this.jdbc = jdbc;
         this.customerCutoffHours = customerCutoffHours;
         this.customerCancellationAllowed = customerCancellationAllowed;
+        this.refundBasisPoints = refundBasisPoints;
     }
 
     @Override
@@ -142,11 +148,12 @@ class PostgresReservations implements ReservationStore {
                 INSERT INTO booking.bookings (id, court_id, sport_id, customer_user_id, created_by, quote_id,
                     channel, status, starts_at, ends_at, total_paise, cancellation_policy_snapshot, created_at, updated_at)
                 VALUES (?, ?, ?, ?, ?, ?, 'CUSTOMER', 'PENDING_PAYMENT', ?, ?, ?,
-                    jsonb_build_object('customerCutoffHours', ?::integer, 'customerCancellationAllowed', ?::boolean)
+                    jsonb_build_object('customerCutoffHours', ?::integer, 'customerCancellationAllowed', ?::boolean,
+                        'refundBasisPoints', ?::integer)
                         || CAST(? AS jsonb), ?, ?)
                 ON CONFLICT (quote_id) DO NOTHING
                 """, id, quote.courtId(), quote.sportId(), quote.customerId(), quote.customerId(), quote.id(),
-                start, end, total, customerCutoffHours, customerCancellationAllowed,
+                start, end, total, customerCutoffHours, customerCancellationAllowed, refundBasisPoints,
                 quote.cancellationPolicySnapshot(), utc(now), utc(now));
             if (written == 0) {
                 throw new Rejected(Failure.QUOTE_USED);

@@ -98,7 +98,8 @@ class CancelCourtBooking implements CancelBooking {
             throw new Rejected(Failure.CANCELLATION_NOT_ALLOWED);
         }
 
-        boolean refundRequired = !pending && "CUSTOMER".equals(target.channel());
+        boolean refundRequired = !pending && "CUSTOMER".equals(target.channel())
+            && (!customer || target.refundBasisPoints() > 0);
         store.cancel(target, actorId, customer, reason, now, cutoff, refundRequired);
         var updated = bookingReads.venueDetail(target.venueId(), bookingId).orElseThrow();
         var result = new Result(updated, refundRequired);

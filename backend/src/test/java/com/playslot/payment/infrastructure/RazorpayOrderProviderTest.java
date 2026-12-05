@@ -5,6 +5,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
+import com.playslot.payment.application.port.out.RefundProvider;
 import java.util.concurrent.atomic.AtomicReference;
 
 import com.playslot.payment.application.port.out.OrderProvider;
@@ -87,6 +88,52 @@ class RazorpayOrderProviderTest {
                 assertThat(found).isEmpty();
             }
             assertThat(requestMethod.get()).isEqualTo("GET");
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @org.junit.jupiter.api.Test
+    void retriesRefundWithIdenticalRequestAndReadsProviderCompletion() throws Exception {
+        var bodies = new java.util.concurrent.CopyOnWriteArrayList<String>();
+        var keys = new java.util.concurrent.CopyOnWriteArrayList<String>();
+        var calls = new java.util.concurrent.atomic.AtomicInteger();
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/v1/payments/pay_fixture/", exchange -> {
+            try (exchange) {
+                boolean submit = "POST".equals(exchange.getRequestMethod());
+                if (submit) {
+                    keys.add(exchange.getRequestHeaders().getFirst("X-Refund-Idempotency"));
+                    bodies.add(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+                    if (calls.incrementAndGet() == 1) {
+                        exchange.sendResponseHeaders(503, -1);
+                        return;
+                    }
+                }
+                byte[] response = """
+                    {"id":"rfnd_fixture","payment_id":"pay_fixture","amount":750,"currency":"INR","status":"%s"}
+                    """.formatted(submit ? "pending" : "processed").getBytes(StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(200, response.length);
+                exchange.getResponseBody().write(response);
+            }
+        });
+        server.start();
+        try (var client = HttpClient.newHttpClient()) {
+            var json = JsonMapper.builder().build();
+            var operation = UUID.randomUUID();
+            var adapter = new RazorpayOrderProvider(client,
+                URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/v1/orders"),
+                json, "rzp_test_fixture", "fixture-secret");
+            assertThatThrownBy(() -> adapter.submit("pay_fixture", operation, 750, "INR"))
+                .isInstanceOf(OrderProvider.Uncertain.class);
+            assertThat(adapter.submit("pay_fixture", operation, 750, "INR").state())
+                .isEqualTo(RefundProvider.State.SUBMITTED);
+            assertThat(adapter.fetchRefund("pay_fixture", "rfnd_fixture", 750, "INR").state())
+                .isEqualTo(RefundProvider.State.SUCCEEDED);
+            assertThat(keys).containsExactly(operation.toString(), operation.toString());
+            assertThat(bodies).hasSize(2);
+            assertThat(bodies.getFirst()).isEqualTo(bodies.getLast());
+            assertThat(json.readTree(bodies.getFirst()).path("amount").asLong()).isEqualTo(750);
         } finally {
             server.stop(0);
         }

@@ -1,9 +1,11 @@
 package com.playslot.payment.infrastructure;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
 import com.playslot.payment.application.port.in.SandboxPaymentOrders;
+import com.playslot.payment.application.port.in.SandboxPaymentOrders.Refund;
 import com.playslot.payment.application.port.out.OrderIntents;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -47,6 +49,16 @@ class PostgresOrderIntents implements OrderIntents {
             """, (row, index) -> new Intent(row.getObject(1, UUID.class), row.getObject(2, UUID.class),
                 row.getObject(3, UUID.class), row.getString(4), row.getString(5), row.getLong(6),
                 row.getString(7), row.getString(8)), bookingId).stream().findFirst();
+    }
+
+    @Override
+    public List<Refund> refunds(UUID intentId) {
+        return jdbc.query("""
+            SELECT r.id, r.amount_paise, r.status
+            FROM payment.refunds r JOIN payment.payment_attempts a ON a.id = r.payment_attempt_id
+            WHERE a.order_id = ?
+            ORDER BY r.created_at, r.id
+            """, (row, index) -> new Refund(row.getObject(1, UUID.class), row.getLong(2), row.getString(3)), intentId);
     }
 
     @Override

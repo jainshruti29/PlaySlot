@@ -10,7 +10,7 @@ import com.playslot.booking.application.port.in.CancelBooking.Result;
 public interface CancellationStore {
 
     record Target(UUID id, UUID customerId, UUID venueId, UUID courtId, String channel, String status,
-                  Instant startsAt, Instant holdExpiresAt, Integer cutoffHours, Boolean customerAllowed) {}
+                  Instant startsAt, Instant holdExpiresAt, Integer cutoffHours, Boolean customerAllowed, int refundBasisPoints) {}
 
     record Receipt(byte[] fingerprint, Result result) {}
 

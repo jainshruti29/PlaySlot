@@ -5,8 +5,9 @@ import java.util.UUID;
 
 public interface SandboxPaymentOrders {
     record Checkout(String providerOrderId, String checkoutKeyId) {}
+    record Refund(UUID refundId, long amountPaise, String status) {}
     record View(UUID paymentId, UUID bookingId, String status, long amountPaise, String currency,
-                Checkout checkout, List<Object> refunds) {}
+                Checkout checkout, List<Refund> refunds) {}
 
     enum Failure { MISSING, HOLD_NOT_PAYABLE, INVALID_REQUEST, UNAVAILABLE }
 

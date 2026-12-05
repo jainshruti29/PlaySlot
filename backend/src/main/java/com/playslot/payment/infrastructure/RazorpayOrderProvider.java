@@ -14,6 +14,7 @@ import java.util.UUID;
 
 import com.playslot.payment.application.port.out.CaptureLookup;
 import com.playslot.payment.application.port.out.OrderProvider;
+import com.playslot.payment.application.port.out.RefundProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
@@ -21,7 +22,7 @@ import tools.jackson.databind.ObjectMapper;
 
 @Component
 @ConditionalOnProperty(name = "playslot.payment.razorpay.enabled", havingValue = "true")
-final class RazorpayOrderProvider implements OrderProvider, CaptureLookup {
+final class RazorpayOrderProvider implements OrderProvider, CaptureLookup, RefundProvider {
     private static final URI ORDERS = URI.create("https://api.razorpay.com/v1/orders");
     private final HttpClient client;
     private final URI endpoint;
@@ -136,5 +137,55 @@ final class RazorpayOrderProvider implements OrderProvider, CaptureLookup {
             throw new Uncertain();
         }
         return Optional.of(new Verified(payment, order, amount, currency, refunded));
+    }
+
+    @Override
+    public Result submit(String paymentId, UUID operationId, long amountPaise, String currency) {
+        requirePaymentRef(paymentId);
+        var request = HttpRequest.newBuilder(endpoint.resolve("payments/" + paymentId + "/refund"))
+            .timeout(Duration.ofSeconds(8)).header("Authorization", authorization)
+            .header("Content-Type", "application/json").header("X-Refund-Idempotency", operationId.toString())
+            .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(
+                new RefundRequest(amountPaise, "normal", operationId.toString())))).build();
+        try {
+            var response = client.send(request, HttpResponse.BodyHandlers.ofString());
+            if (response.statusCode() / 100 != 2) throw new Uncertain();
+            return refund(json.readTree(response.body()), paymentId, null, amountPaise, currency);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new Uncertain();
+        } catch (IOException | tools.jackson.core.JacksonException invalid) {
+            throw new Uncertain();
+        }
+    }
+
+    @Override
+    public Result fetchRefund(String paymentId, String refundId, long amountPaise, String currency) {
+        requirePaymentRef(paymentId);
+        if (!refundId.matches("rfnd_[a-zA-Z0-9]{1,154}")) throw new Uncertain();
+        return refund(fetch("payments/" + paymentId + "/refunds/" + refundId),
+            paymentId, refundId, amountPaise, currency);
+    }
+
+    private static void requirePaymentRef(String paymentId) {
+        if (!paymentId.matches("pay_[a-zA-Z0-9]{1,154}")) throw new Uncertain();
+    }
+
+    private record RefundRequest(long amount, String speed, String receipt) {}
+
+    private static Result refund(tools.jackson.databind.JsonNode node, String paymentId, String expectedId,
+                                 long amount, String currency) {
+        var id = node.path("id").asText("");
+        var responseCurrency = node.path("currency").asText("");
+        if (!id.matches("rfnd_[a-zA-Z0-9]{1,154}") || (expectedId != null && !id.equals(expectedId))
+                || !paymentId.equals(node.path("payment_id").asText())
+                || !node.path("amount").isIntegralNumber() || node.path("amount").asLong() != amount
+                || (!responseCurrency.isEmpty() && !currency.equals(responseCurrency))) throw new Uncertain();
+        return new Result(id, switch (node.path("status").asText()) {
+            case "pending" -> State.SUBMITTED;
+            case "processed" -> State.SUCCEEDED;
+            case "failed" -> State.FAILED;
+            default -> throw new Uncertain();
+        });
     }
 }

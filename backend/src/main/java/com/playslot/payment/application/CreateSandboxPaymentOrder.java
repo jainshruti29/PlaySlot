@@ -1,6 +1,5 @@
 package com.playslot.payment.application;
 
-import java.util.List;
 import java.util.UUID;
 
 import com.playslot.booking.application.port.in.FindActiveHold;
@@ -93,6 +92,6 @@ class CreateSandboxPaymentOrder implements SandboxPaymentOrders {
         var checkout = payable && "ORDER_READY".equals(intent.status())
             ? new Checkout(intent.providerOrderId(), intent.publicKey()) : null;
         return new View(intent.id(), intent.bookingId(), intent.status(), intent.amountPaise(),
-            intent.currency(), checkout, List.of());
+            intent.currency(), checkout, intents.refunds(intent.id()));
     }
 }

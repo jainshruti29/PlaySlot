@@ -251,3 +251,29 @@ When sandbox payments and webhook ingress are enabled, the worker runs every
 five seconds by default. Set `PLAYSLOT_RAZORPAY_CAPTURE_DELAY_MS` to change the
 delay or `PLAYSLOT_RAZORPAY_CAPTURE_SCHEDULING_ENABLED=false` to disable background
 processing. [Razorpay payment lookup](https://razorpay.com/docs/api/payments/fetch-with-id/)
+
+## Cancellation refunds (PS-077)
+
+New reservations snapshot `PLAYSLOT_CANCELLATION_REFUND_BASIS_POINTS` (default
+10000). Eligible customer cancellations refund that portion of the captured
+amount, rounded down to whole paise. Venue cancellations refund the full
+amount. Zero produces no provider request. Existing snapshots without the
+field retain the full-refund default. The booking payment status endpoint
+includes the refund amount and lifecycle state.
+
+Payment consumes the cancellation outbox and records each receipt alongside
+its refund intent. Pending and uncertain refunds reserve their share of the
+verified capture. Before the first submission the worker checks the provider
+balance. Amounts below the Razorpay minimum are recorded as failed.
+
+The refund worker uses a database lease and a stable provider idempotency key
+for each refund. A retry after an ambiguous response reuses the same key and
+body. Once a provider refund ID is known, the worker polls its status.
+`PENDING` is queued, `SUBMITTED` awaits provider completion, `SUCCEEDED` is
+provider-confirmed, and `FAILED` records a terminal rejection or failure.
+`UNKNOWN` records an uncertain result. After 12 dispatch attempts, unresolved
+refunds remain available for reconciliation. The scheduler runs every ten
+seconds by default when sandbox payments are enabled. Set
+`PLAYSLOT_RAZORPAY_REFUND_SCHEDULING_ENABLED=false` to pause it.
+
+[Razorpay normal refund API](https://razorpay.com/docs/api/refunds/create-normal)

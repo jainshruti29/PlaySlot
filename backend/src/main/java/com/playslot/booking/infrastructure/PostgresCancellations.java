@@ -34,7 +34,8 @@ class PostgresCancellations implements CancellationStore {
         return jdbc.query("""
             SELECT b.id, b.customer_user_id, c.venue_id, b.court_id, b.channel, b.status, b.starts_at, h.expires_at,
                 (b.cancellation_policy_snapshot->>'customerCutoffHours')::integer AS cutoff_hours,
-                (b.cancellation_policy_snapshot->>'customerCancellationAllowed')::boolean AS customer_allowed
+                (b.cancellation_policy_snapshot->>'customerCancellationAllowed')::boolean AS customer_allowed,
+                coalesce((b.cancellation_policy_snapshot->>'refundBasisPoints')::integer, 10000) AS refund_basis_points
             FROM booking.bookings b
             JOIN catalog.courts c ON c.id = b.court_id
             LEFT JOIN booking.slot_holds h ON h.booking_id = b.id
@@ -42,7 +43,8 @@ class PostgresCancellations implements CancellationStore {
             """, (row, index) -> new Target(row.getObject("id", UUID.class), row.getObject("customer_user_id", UUID.class),
                 row.getObject("venue_id", UUID.class), row.getObject("court_id", UUID.class),
                 row.getString("channel"), row.getString("status"), instant(row, "starts_at"), instant(row, "expires_at"),
-                row.getObject("cutoff_hours", Integer.class), row.getObject("customer_allowed", Boolean.class)),
+                row.getObject("cutoff_hours", Integer.class), row.getObject("customer_allowed", Boolean.class),
+                row.getInt("refund_basis_points")),
             bookingId).stream().findFirst();
     }
 
