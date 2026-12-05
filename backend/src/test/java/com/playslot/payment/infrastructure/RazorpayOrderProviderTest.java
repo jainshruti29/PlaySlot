@@ -3,6 +3,9 @@ package com.playslot.payment.infrastructure;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
 import com.playslot.payment.application.port.out.RefundProvider;
@@ -11,14 +14,36 @@ import java.util.concurrent.atomic.AtomicReference;
 import com.playslot.payment.application.port.out.OrderProvider;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.provider.ValueSource;
 import com.playslot.payment.application.port.out.CaptureLookup;
 import tools.jackson.databind.json.JsonMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 class RazorpayOrderProviderTest {
+    @Test
+    void classifiesTransportTimeoutWithoutInventingAnOrderCaptureOrRefund() throws Exception {
+        var client = mock(HttpClient.class);
+        when(client.send(any(HttpRequest.class), org.mockito.ArgumentMatchers.<HttpResponse.BodyHandler<String>>any()))
+            .thenThrow(new HttpTimeoutException("fixture timeout"));
+        var provider = new RazorpayOrderProvider(client, URI.create("http://127.0.0.1/v1/orders"),
+            JsonMapper.builder().build(), "rzp_test_fixture", "fixture-secret");
+
+        assertThatThrownBy(() -> provider.create(UUID.randomUUID(), 1500, "INR"))
+            .isInstanceOf(OrderProvider.Uncertain.class);
+        assertThatThrownBy(() -> provider.fetchCapture("pay_timeout080", "order_timeout080"))
+            .isInstanceOf(OrderProvider.Uncertain.class);
+        assertThatThrownBy(() -> provider.submit("pay_timeout080", UUID.randomUUID(), 750, "INR"))
+            .isInstanceOf(OrderProvider.Uncertain.class);
+        assertThatThrownBy(() -> provider.fetchRefund("pay_timeout080", "rfnd_timeout080", 750, "INR"))
+            .isInstanceOf(OrderProvider.Uncertain.class);
+    }
+
     @ParameterizedTest
     @ValueSource(longs = {75025, 75026})
     void sendsPaiseAndChecksProviderResponse(long returnedPaise) throws Exception {

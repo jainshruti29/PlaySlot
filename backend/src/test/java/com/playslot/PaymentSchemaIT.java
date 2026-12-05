@@ -7,6 +7,7 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.sql.SQLException;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.HexFormat;
 import javax.crypto.Mac;
@@ -81,7 +82,8 @@ class PaymentSchemaIT {
 
     @Container
     static final PostgreSQLContainer DATABASE = new PostgreSQLContainer(
-        DockerImageName.parse("postgis/postgis:17-3.5").asCompatibleSubstituteFor("postgres"));
+        DockerImageName.parse("postgis/postgis:17-3.5").asCompatibleSubstituteFor("postgres"))
+        .withStartupTimeout(Duration.ofMinutes(3));
 
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry properties) {
@@ -117,6 +119,7 @@ class PaymentSchemaIT {
     static final class FakeOrders implements OrderProvider, CaptureLookup, RefundProvider, PaymentStateLookup {
         private final AtomicInteger requests = new AtomicInteger();
         private final ConcurrentHashMap<String, Verified> captures = new ConcurrentHashMap<>();
+        private final java.util.Set<String> unavailableCaptures = ConcurrentHashMap.newKeySet();
         private final ConcurrentHashMap<String, Payment> paymentStates = new ConcurrentHashMap<>();
         private final ConcurrentHashMap<String, RefundProvider.State> refundStates = new ConcurrentHashMap<>();
 
@@ -143,6 +146,7 @@ class PaymentSchemaIT {
 
         @Override
         public Optional<Verified> fetchCapture(String paymentId, String orderId) {
+            if (paymentId != null && unavailableCaptures.contains(paymentId)) throw new Uncertain();
             return paymentId == null ? Optional.empty() : Optional.ofNullable(captures.get(paymentId));
         }
 
@@ -524,6 +528,86 @@ class PaymentSchemaIT {
     }
 
     private record CaptureOrder(UUID booking, String reference) {}
+
+    @Test
+    void failedPaymentDeliveryNeverConfirmsOrDowngradesTheBooking() throws Exception {
+        var order = checkoutOrder(false);
+        String failure = webhookBody("payment.failed").replace("pay_fixture", "pay_failed080")
+            .replace("order_shared", order.reference());
+        String before = "evt_failed_before_capture080";
+        try (var client = HttpClient.newHttpClient()) {
+            String signature = sign(failure, "fixture-webhook");
+            assertThat(sendWebhook(client, before, failure, signature)).isEqualTo(204);
+            assertThat(sendWebhook(client, before, failure, signature)).isEqualTo(204);
+            captureWorker.processDue();
+
+            assertThat(bookingState(order.booking())).isEqualTo("PENDING_PAYMENT");
+            assertThat(attemptCount("pay_failed080")).isZero();
+            assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM payment.payment_events
+                WHERE provider_event_id = ? AND event_type = 'payment.failed'
+                """, Integer.class, before)).isEqualTo(1);
+            assertThat(jdbc.queryForObject("""
+                SELECT status FROM payment.payment_orders WHERE booking_id = ?
+                """, String.class, order.booking())).isEqualTo("ORDER_READY");
+
+            captureEvent(client, order, "evt_success_after_failure080", "pay_success080", 1500);
+            captureWorker.processDue();
+            assertThat(sendWebhook(client, "evt_failed_after_capture080", failure, signature)).isEqualTo(204);
+            captureWorker.processDue();
+            assertThat(bookingState(order.booking())).isEqualTo("CONFIRMED");
+            assertThat(attemptCount("pay_success080")).isEqualTo(1);
+            assertThat(attemptCount("pay_failed080")).isZero();
+        }
+    }
+
+    @Test
+    void providerTimeoutDefersCaptureAndRetryExhaustionOpensReview() throws Exception {
+        var recovering = checkoutOrder(false);
+        var exhausted = checkoutOrder(false);
+        String retryableEvent = "evt_provider_recovery080";
+        String exhaustedEvent = "evt_provider_exhaustion080";
+        String recoveringPayment = "pay_providerRecovery080";
+        String exhaustedPayment = "pay_providerExhaustion080";
+        fakeOrders.unavailableCaptures.addAll(List.of(recoveringPayment, exhaustedPayment));
+        try (var client = HttpClient.newHttpClient()) {
+            captureEvent(client, recovering, retryableEvent, recoveringPayment, 1500);
+            captureEvent(client, exhausted, exhaustedEvent, exhaustedPayment, 1500);
+            jdbc.update("""
+                UPDATE payment.payment_events SET verification_attempts = 11 WHERE provider_event_id = ?
+                """, exhaustedEvent);
+            captureWorker.processDue();
+
+            assertThat(bookingState(recovering.booking())).isEqualTo("PENDING_PAYMENT");
+            assertThat(bookingState(exhausted.booking())).isEqualTo("PENDING_PAYMENT");
+            assertThat(attemptCount(recoveringPayment)).isZero();
+            assertThat(attemptCount(exhaustedPayment)).isZero();
+            assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM payment.payment_events WHERE provider_event_id = ? AND status = 'RECEIVED'
+                    AND verification_attempts = 1 AND next_verification_at > now()
+                """, Integer.class, retryableEvent)).isEqualTo(1);
+            assertThat(reconciliation(exhaustedEvent)).isEqualTo("VERIFICATION_UNRESOLVED");
+            assertThat(jdbc.queryForObject("""
+                SELECT status FROM payment.payment_events WHERE provider_event_id = ?
+                """, String.class, exhaustedEvent)).isEqualTo("REJECTED");
+
+            fakeOrders.unavailableCaptures.remove(recoveringPayment);
+            jdbc.update("UPDATE payment.payment_events SET next_verification_at = now() WHERE provider_event_id = ?",
+                retryableEvent);
+            captureWorker.processDue();
+            captureWorker.processDue();
+            assertThat(bookingState(recovering.booking())).isEqualTo("CONFIRMED");
+            assertThat(attemptCount(recoveringPayment)).isEqualTo(1);
+            assertThat(bookingState(exhausted.booking())).isEqualTo("PENDING_PAYMENT");
+        } finally {
+            fakeOrders.unavailableCaptures.removeAll(List.of(recoveringPayment, exhaustedPayment));
+        }
+    }
+
+    private int attemptCount(String paymentId) {
+        return jdbc.queryForObject("SELECT count(*) FROM payment.payment_attempts WHERE provider_payment_id = ?",
+            Integer.class, paymentId);
+    }
 
     @Test
     void webhookRequiresSignatureOverExactBytesAndMatchingAccount() throws Exception {
