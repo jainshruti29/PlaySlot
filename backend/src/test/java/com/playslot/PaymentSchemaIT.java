@@ -2,12 +2,22 @@ package com.playslot;
 
 import java.sql.SQLException;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
+import com.playslot.payment.application.port.in.SandboxPaymentOrders;
+import com.playslot.payment.application.port.out.OrderProvider;
 import org.junit.jupiter.api.Test;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Primary;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -26,7 +36,12 @@ import org.testcontainers.utility.DockerImageName;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-@SpringBootTest(properties = "playslot.booking.expiry.enabled=false")
+@SpringBootTest(properties = {
+    "playslot.booking.expiry.enabled=false",
+    "playslot.payment.razorpay.enabled=true",
+    "playslot.payment.razorpay.key-id=rzp_test_fixture",
+    "playslot.payment.razorpay.key-secret=fixture-only"
+})
 @Testcontainers
 class PaymentSchemaIT {
 
@@ -44,6 +59,58 @@ class PaymentSchemaIT {
 
     @Autowired private JdbcTemplate jdbc;
     @Autowired private PlatformTransactionManager transactions;
+
+    @Autowired private SandboxPaymentOrders sandboxOrders;
+    @Autowired private FakeOrders fakeOrders;
+
+    @TestConfiguration(proxyBeanMethods = false)
+    static class FakeProviderConfiguration {
+        @Bean
+        @Primary
+        FakeOrders fakeOrders() {
+            return new FakeOrders();
+        }
+    }
+
+    static final class FakeOrders implements OrderProvider {
+        private final AtomicInteger requests = new AtomicInteger();
+
+        @Override
+        public String publicKey() {
+            return "rzp_test_fixture";
+        }
+
+        @Override
+        public Created create(UUID operationId, long amountPaise, String currency) {
+            requests.incrementAndGet();
+            return new Created("order_" + operationId.toString().replace("-", ""), amountPaise, currency,
+                operationId.toString());
+        }
+    }
+
+    @Test
+    void createsAndReplaysSandboxOrderFromStoredBookingTotal() {
+        UUID booking = booking();
+        UUID actor = jdbc.queryForObject("SELECT customer_user_id FROM booking.bookings WHERE id = ?", UUID.class, booking);
+        var authentication = new JwtAuthenticationToken(
+            Jwt.withTokenValue("fixture").header("alg", "HS256").subject(actor.toString()).build(),
+            List.of(new SimpleGrantedAuthority("ROLE_CUSTOMER")));
+        var context = SecurityContextHolder.createEmptyContext();
+        context.setAuthentication(authentication);
+        SecurityContextHolder.setContext(context);
+        try {
+            int before = fakeOrders.requests.get();
+            var order = sandboxOrders.request(actor, booking, "first");
+            assertThat(order.amountPaise()).isEqualTo(1500);
+            assertThat(order.status()).isEqualTo("ORDER_READY");
+            assertThat(order.checkout().checkoutKeyId()).isEqualTo("rzp_test_fixture");
+            assertThat(sandboxOrders.request(actor, booking, "retry")).isEqualTo(order);
+            assertThat(sandboxOrders.read(actor, booking, order.paymentId())).isEqualTo(order);
+            assertThat(fakeOrders.requests.get()).isEqualTo(before + 1);
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
+    }
 
     @Test
     void recordsMultipleAttemptsAndRefundsWithScopedProviderIdentifiers() {

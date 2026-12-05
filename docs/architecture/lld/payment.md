@@ -152,3 +152,27 @@ account. Event receipts retain immutable reference fields and a SHA-256 digest.
 Refunds reference a captured attempt in the same account and currency. The
 database caps each refund at the capture amount. The refund use case owns the
 cumulative budget and retries. See the [payment data dictionary](../database-erd.md).
+
+
+## Razorpay sandbox order creation (PS-073)
+
+Enable the sandbox API with `PLAYSLOT_RAZORPAY_ENABLED=true`. Supply
+`PLAYSLOT_RAZORPAY_KEY_ID` and `PLAYSLOT_RAZORPAY_KEY_SECRET` to the backend
+process from Test Mode. The adapter requires a Test Mode key, targets the
+Razorpay Orders API, and returns only the public key ID to clients. Leave
+sandbox mode disabled for ordinary local work without credentials.
+
+With a customer access token and a payable booking, send
+`POST /api/v1/bookings/{bookingId}/payment-orders` with an `Idempotency-Key`
+header. The server uses the stored booking total in INR paise. The minimum is
+100 paise. Follow the response's `Location` for the payment status.
+
+The request that creates the durable intent makes the first provider call
+outside the database transaction. Simultaneous requests and retries return
+the existing intent for that booking. A successful provider response must
+match the stored amount, currency, and receipt. Ambiguous outcomes are
+recorded as `ORDER_UNKNOWN`. Recovery of interrupted `ORDER_PENDING` and
+`ORDER_UNKNOWN` intents belongs to the reconciliation worker. The sandbox
+slice returns a payment order while the booking remains pending payment.
+
+[Razorpay Orders API](https://razorpay.com/docs/api/orders/create/)

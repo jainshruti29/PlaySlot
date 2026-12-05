@@ -36,6 +36,11 @@ spring:
       mode: never
 
 playslot:
+  payment:
+    razorpay:
+      enabled: "${PLAYSLOT_RAZORPAY_ENABLED:false}"
+      key-id: "${PLAYSLOT_RAZORPAY_KEY_ID:}"
+      key-secret: "${PLAYSLOT_RAZORPAY_KEY_SECRET:}"
   booking:
     hold-duration: "${PLAYSLOT_BOOKING_HOLD_DURATION:PT5M}"
     cancellation:
