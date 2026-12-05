@@ -82,6 +82,7 @@ class RazorpayOrderProviderTest {
                 URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/v1/orders"),
                 JsonMapper.builder().build(), "rzp_test_fixture", "fixture-secret");
             var found = adapter.fetchCapture("pay_fixture", "order_fixture");
+            assertThat(adapter.fetchPayment("pay_fixture").state().name()).isEqualTo(status.toUpperCase(java.util.Locale.ROOT));
             if ("captured".equals(status)) {
                 assertThat(found).contains(new CaptureLookup.Verified("pay_fixture", "order_fixture", 75025, "INR", 0));
             } else {

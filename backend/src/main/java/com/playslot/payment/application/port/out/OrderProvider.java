@@ -9,9 +9,9 @@ public interface OrderProvider {
 
     Created create(UUID operationId, long amountPaise, String currency);
 
-    final class Uncertain extends RuntimeException {
+    class Uncertain extends RuntimeException {
         public Uncertain() {
-            super("Provider order creation could not be verified");
+            super("Payment provider response could not be verified");
         }
     }
 }

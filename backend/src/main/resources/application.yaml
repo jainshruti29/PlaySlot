@@ -44,6 +44,9 @@ playslot:
       refund-scheduling:
         enabled: "${PLAYSLOT_RAZORPAY_REFUND_SCHEDULING_ENABLED:true}"
         delay-ms: "${PLAYSLOT_RAZORPAY_REFUND_DELAY_MS:10000}"
+      reconciliation-scheduling:
+        enabled: "${PLAYSLOT_RAZORPAY_RECONCILIATION_SCHEDULING_ENABLED:true}"
+        delay-ms: "${PLAYSLOT_RAZORPAY_RECONCILIATION_DELAY_MS:60000}"
       capture-scheduling:
         enabled: "${PLAYSLOT_RAZORPAY_CAPTURE_SCHEDULING_ENABLED:true}"
         delay-ms: "${PLAYSLOT_RAZORPAY_CAPTURE_DELAY_MS:5000}"

@@ -22,17 +22,22 @@ import java.util.concurrent.TimeUnit;
 import com.playslot.booking.application.port.in.CancelBooking;
 import com.playslot.booking.application.port.in.ExpireBookingHolds;
 import com.playslot.payment.application.port.in.ProcessPaymentCaptures;
+import com.playslot.payment.application.port.in.PaymentReconciliationAlerts;
 import com.playslot.payment.application.port.in.ProcessRefunds;
+import com.playslot.payment.application.port.in.ReconcilePayments;
 import com.playslot.payment.application.port.in.SandboxPaymentOrders;
 import com.playslot.payment.application.port.out.CaptureLookup;
 import com.playslot.payment.application.port.out.OrderProvider;
+import com.playslot.payment.application.port.out.PaymentStateLookup;
 import com.playslot.payment.application.port.out.RefundProvider;
+import io.micrometer.core.instrument.MeterRegistry;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
@@ -63,6 +68,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
     "playslot.payment.razorpay.webhook.enabled=true",
     "playslot.payment.razorpay.capture-scheduling.enabled=false",
     "playslot.payment.razorpay.refund-scheduling.enabled=false",
+    "playslot.payment.razorpay.reconciliation-scheduling.delay-ms=3600000",
     "playslot.payment.razorpay.webhook.account-id=acc_fixture",
     "playslot.payment.razorpay.webhook.secret=fixture-webhook",
     "playslot.payment.razorpay.webhook.previous-secret=fixture-previous"
@@ -91,6 +97,9 @@ class PaymentSchemaIT {
     @Autowired private ExpireBookingHolds expiry;
     @Autowired private CancelBooking cancellations;
     @Autowired private ProcessRefunds refunds;
+    @Autowired private ReconcilePayments reconciliation;
+    @Autowired private PaymentReconciliationAlerts reconciliationAlerts;
+    @Autowired private MeterRegistry metrics;
 
     @TestConfiguration(proxyBeanMethods = false)
     static class FakeProviderConfiguration {
@@ -101,9 +110,11 @@ class PaymentSchemaIT {
         }
     }
 
-    static final class FakeOrders implements OrderProvider, CaptureLookup, RefundProvider {
+    static final class FakeOrders implements OrderProvider, CaptureLookup, RefundProvider, PaymentStateLookup {
         private final AtomicInteger requests = new AtomicInteger();
         private final ConcurrentHashMap<String, Verified> captures = new ConcurrentHashMap<>();
+        private final ConcurrentHashMap<String, Payment> paymentStates = new ConcurrentHashMap<>();
+        private final ConcurrentHashMap<String, RefundProvider.State> refundStates = new ConcurrentHashMap<>();
 
         private final ConcurrentHashMap<String, java.util.List<UUID>> refundOperations = new ConcurrentHashMap<>();
 
@@ -113,12 +124,17 @@ class PaymentSchemaIT {
             submitted.add(operationId);
             if ("pay_partial077".equals(paymentId) && submitted.size() == 1) throw new Uncertain();
             return new Result("rfnd_" + operationId.toString().replace("-", ""),
-                "pay_full077".equals(paymentId) ? State.FAILED : State.SUBMITTED);
+                "pay_full077".equals(paymentId) ? RefundProvider.State.FAILED : RefundProvider.State.SUBMITTED);
         }
 
         @Override
         public Result fetchRefund(String paymentId, String refundId, long amountPaise, String currency) {
-            return new Result(refundId, State.SUCCEEDED);
+            return new Result(refundId, refundStates.getOrDefault(refundId, RefundProvider.State.SUCCEEDED));
+        }
+
+        @Override
+        public Payment fetchPayment(String paymentId) {
+            return Optional.ofNullable(paymentStates.get(paymentId)).orElseThrow(Uncertain::new);
         }
 
         @Override
@@ -140,6 +156,110 @@ class PaymentSchemaIT {
     }
 
     @LocalServerPort private int port;
+
+    @Test
+    void detectsPendingAndInconsistentPaymentsAndResolvesRefundAlert() throws Exception {
+        var pending = checkoutOrder(false);
+        var captured = checkoutOrder(false);
+        String payment = "pay_reconcile078";
+        try (var client = HttpClient.newHttpClient()) {
+            captureEvent(client, captured, "evt_capture_ps078", payment, 1500);
+            captureWorker.processDue();
+        }
+        assertThat(bookingState(captured.booking())).isEqualTo("CONFIRMED");
+        var attempt = jdbc.queryForObject("SELECT id FROM payment.payment_attempts WHERE provider_payment_id = ?",
+            UUID.class, payment);
+        var order = jdbc.queryForObject("SELECT id FROM payment.payment_orders WHERE booking_id = ?",
+            UUID.class, pending.booking());
+        var refund = UUID.randomUUID();
+        jdbc.update("""
+            UPDATE payment.payment_orders SET created_at = now() - interval '20 minutes',
+                updated_at = now() - interval '20 minutes' WHERE id = ?
+            """, order);
+        jdbc.update("""
+            UPDATE payment.payment_attempts SET created_at = now() - interval '20 minutes',
+                updated_at = now() - interval '20 minutes' WHERE id = ?
+            """, attempt);
+        jdbc.update("""
+            INSERT INTO payment.refunds (id, payment_attempt_id, provider_account_id, operation_id, decision_id,
+                provider_refund_id, reason_code, amount_paise, currency, captured_paise, status, created_at, updated_at)
+            SELECT ?, id, provider_account_id, ?, ?, 'rfnd_reconcile078', 'BOOKING_CANCELLED', 750, 'INR', 1500,
+                'SUBMITTED', now() - interval '20 minutes', now() - interval '20 minutes'
+            FROM payment.payment_attempts WHERE id = ?
+            """, refund, UUID.randomUUID(), UUID.randomUUID(), attempt);
+        fakeOrders.paymentStates.put(payment,
+            new PaymentStateLookup.Payment(captured.reference(), 1600, "INR", PaymentStateLookup.State.CAPTURED, 0));
+        fakeOrders.refundStates.put("rfnd_reconcile078", RefundProvider.State.SUBMITTED);
+
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var first = executor.submit(reconciliation::reconcileDue);
+            var second = executor.submit(reconciliation::reconcileDue);
+            first.get(30, TimeUnit.SECONDS);
+            second.get(30, TimeUnit.SECONDS);
+        }
+        assertThat(openFinding(order)).isEqualTo("PAYMENT_PENDING");
+        assertThat(openFinding(attempt)).isEqualTo("AMOUNT_OR_CURRENCY_MISMATCH");
+        assertThat(openFinding(refund)).isEqualTo("REFUND_PENDING");
+        assertThat(refundAlerts("REFUND_PENDING")).isEqualTo(1);
+        try (var client = HttpClient.newHttpClient()) {
+            var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port
+                + "/api/v1/admin/payments/reconciliation/alerts")).GET().build();
+            assertThat(client.send(request, HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(401);
+        }
+        var context = SecurityContextHolder.createEmptyContext();
+        var principal = Jwt.withTokenValue("fixture").header("alg", "HS256").subject(UUID.randomUUID().toString()).build();
+        SecurityContextHolder.setContext(context);
+        try {
+            context.setAuthentication(new JwtAuthenticationToken(principal, List.of(new SimpleGrantedAuthority("ROLE_CUSTOMER"))));
+            assertThatThrownBy(reconciliationAlerts::openAlerts).isInstanceOf(AccessDeniedException.class);
+            context.setAuthentication(new JwtAuthenticationToken(principal, List.of(new SimpleGrantedAuthority("ROLE_ADMIN"))));
+            assertThat(reconciliationAlerts.openAlerts()).anySatisfy(alert -> {
+                assertThat(alert.subject()).isEqualTo("REFUND");
+                assertThat(alert.finding()).isEqualTo("REFUND_PENDING");
+                assertThat(alert.count()).isEqualTo(1);
+            });
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
+
+        fakeOrders.refundStates.put("rfnd_reconcile078", RefundProvider.State.SUCCEEDED);
+        fakeOrders.paymentStates.remove(payment);
+        makeReconciliationDue(attempt, refund);
+        reconciliation.reconcileDue();
+        assertThat(openFinding(attempt)).isEqualTo("AMOUNT_OR_CURRENCY_MISMATCH");
+        assertThat(openFinding(refund)).isEqualTo("REFUND_STATE_MISMATCH");
+        assertThat(refundAlerts("REFUND_STATE_MISMATCH")).isEqualTo(1);
+        assertThat(refundState(payment)).isEqualTo(new RefundState(750, "SUBMITTED"));
+
+        // The normal refund workflow owns state changes. Reconciliation only inspects its outcome.
+        jdbc.update("UPDATE payment.refunds SET status = 'SUCCEEDED', verified_at = created_at WHERE id = ?", refund);
+        fakeOrders.paymentStates.put(payment,
+            new PaymentStateLookup.Payment(captured.reference(), 1500, "INR", PaymentStateLookup.State.CAPTURED, 750));
+        makeReconciliationDue(attempt, refund);
+        reconciliation.reconcileDue();
+        assertThat(openFinding(refund)).isNull();
+        assertThat(openFinding(attempt)).isNull();
+        assertThat(jdbc.queryForObject("""
+            SELECT resolved_at IS NOT NULL FROM payment.reconciliation_checks WHERE subject_id = ?
+            """, Boolean.class, refund)).isTrue();
+    }
+
+    private void makeReconciliationDue(UUID attempt, UUID refund) {
+        jdbc.update("UPDATE payment.reconciliation_checks SET next_check_at = now() WHERE subject_id IN (?, ?)",
+            attempt, refund);
+    }
+
+    private String openFinding(UUID subject) {
+        return jdbc.queryForObject("""
+            SELECT CASE WHEN resolved_at IS NULL THEN finding END
+            FROM payment.reconciliation_checks WHERE subject_id = ?
+            """, String.class, subject);
+    }
+
+    private double refundAlerts(String finding) {
+        return metrics.get("playslot.payment.reconciliation.alerts").tags("subject", "REFUND", "finding", finding)
+            .counter().count();
+    }
 
     @Test
     void processesFullAndPartialCancellationRefundsAndReusesOperationAfterTimeout() throws Exception {

@@ -14,6 +14,7 @@ import java.util.UUID;
 
 import com.playslot.payment.application.port.out.CaptureLookup;
 import com.playslot.payment.application.port.out.OrderProvider;
+import com.playslot.payment.application.port.out.PaymentStateLookup;
 import com.playslot.payment.application.port.out.RefundProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -22,7 +23,7 @@ import tools.jackson.databind.ObjectMapper;
 
 @Component
 @ConditionalOnProperty(name = "playslot.payment.razorpay.enabled", havingValue = "true")
-final class RazorpayOrderProvider implements OrderProvider, CaptureLookup, RefundProvider {
+final class RazorpayOrderProvider implements OrderProvider, CaptureLookup, RefundProvider, PaymentStateLookup {
     private static final URI ORDERS = URI.create("https://api.razorpay.com/v1/orders");
     private final HttpClient client;
     private final URI endpoint;
@@ -87,10 +88,7 @@ final class RazorpayOrderProvider implements OrderProvider, CaptureLookup, Refun
     @Override
     public Optional<Verified> fetchCapture(String paymentId, String orderId) {
         if (paymentId != null) {
-            if (!paymentId.matches("pay_[a-zA-Z0-9]{1,154}")) throw new Uncertain();
-            var result = fetch("payments/" + paymentId);
-            if (!paymentId.equals(result.path("id").asText())) throw new Uncertain();
-            return capture(result);
+            return capture(paymentDocument(paymentId));
         }
         if (orderId == null || !orderId.matches("order_[a-zA-Z0-9]{1,154}")) throw new Uncertain();
         var items = fetch("orders/" + orderId + "/payments").path("items");
@@ -125,6 +123,25 @@ final class RazorpayOrderProvider implements OrderProvider, CaptureLookup, Refun
         if (!"payment".equals(node.path("entity").asText())) throw new Uncertain();
         String status = node.path("status").asText();
         if (!"captured".equals(status) && !"refunded".equals(status)) return Optional.empty();
+        var facts = paymentFacts(node);
+        return Optional.of(new Verified(node.path("id").asText(), facts.orderId(), facts.amountPaise(),
+            facts.currency(), facts.refundedPaise()));
+    }
+
+    @Override
+    public Payment fetchPayment(String paymentId) {
+        return paymentFacts(paymentDocument(paymentId));
+    }
+
+    private tools.jackson.databind.JsonNode paymentDocument(String paymentId) {
+        requirePaymentRef(paymentId);
+        var result = fetch("payments/" + paymentId);
+        if (!paymentId.equals(result.path("id").asText())) throw new Uncertain();
+        return result;
+    }
+
+    private static Payment paymentFacts(tools.jackson.databind.JsonNode node) {
+        if (!"payment".equals(node.path("entity").asText())) throw new Uncertain();
         String payment = node.path("id").asText("");
         String order = node.path("order_id").asText("");
         String currency = node.path("currency").asText("");
@@ -133,10 +150,19 @@ final class RazorpayOrderProvider implements OrderProvider, CaptureLookup, Refun
         if (!payment.matches("pay_[a-zA-Z0-9]{1,154}") || !order.matches("order_[a-zA-Z0-9]{1,154}")
                 || !currency.matches("[A-Z]{3}") || !node.path("amount").isIntegralNumber()
                 || !node.path("amount_refunded").isIntegralNumber() || amount <= 0 || amount > 9007199254740991L
-                || refunded < 0 || refunded > amount || ("refunded".equals(status) && refunded == 0)) {
+                || refunded < 0 || refunded > amount) {
             throw new Uncertain();
         }
-        return Optional.of(new Verified(payment, order, amount, currency, refunded));
+        var state = switch (node.path("status").asText()) {
+            case "created" -> PaymentStateLookup.State.CREATED;
+            case "authorized" -> PaymentStateLookup.State.AUTHORIZED;
+            case "captured" -> PaymentStateLookup.State.CAPTURED;
+            case "refunded" -> PaymentStateLookup.State.REFUNDED;
+            case "failed" -> PaymentStateLookup.State.FAILED;
+            default -> throw new Uncertain();
+        };
+        if (state == PaymentStateLookup.State.REFUNDED && refunded == 0) throw new Uncertain();
+        return new Payment(order, amount, currency, state, refunded);
     }
 
     @Override
@@ -177,14 +203,14 @@ final class RazorpayOrderProvider implements OrderProvider, CaptureLookup, Refun
                                  long amount, String currency) {
         var id = node.path("id").asText("");
         var responseCurrency = node.path("currency").asText("");
-        if (!id.matches("rfnd_[a-zA-Z0-9]{1,154}") || (expectedId != null && !id.equals(expectedId))
-                || !paymentId.equals(node.path("payment_id").asText())
-                || !node.path("amount").isIntegralNumber() || node.path("amount").asLong() != amount
-                || (!responseCurrency.isEmpty() && !currency.equals(responseCurrency))) throw new Uncertain();
+        if (!id.matches("rfnd_[a-zA-Z0-9]{1,154}") || !node.path("amount").isIntegralNumber()) throw new Uncertain();
+        if ((expectedId != null && !id.equals(expectedId)) || !paymentId.equals(node.path("payment_id").asText())
+                || node.path("amount").asLong() != amount
+                || (!responseCurrency.isEmpty() && !currency.equals(responseCurrency))) throw new MismatchedEvidence();
         return new Result(id, switch (node.path("status").asText()) {
-            case "pending" -> State.SUBMITTED;
-            case "processed" -> State.SUCCEEDED;
-            case "failed" -> State.FAILED;
+            case "pending" -> RefundProvider.State.SUBMITTED;
+            case "processed" -> RefundProvider.State.SUCCEEDED;
+            case "failed" -> RefundProvider.State.FAILED;
             default -> throw new Uncertain();
         });
     }

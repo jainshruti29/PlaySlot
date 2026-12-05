@@ -277,3 +277,51 @@ seconds by default when sandbox payments are enabled. Set
 `PLAYSLOT_RAZORPAY_REFUND_SCHEDULING_ENABLED=false` to pause it.
 
 [Razorpay normal refund API](https://razorpay.com/docs/api/refunds/create-normal)
+
+## Payment reconciliation (PS-078)
+
+With Razorpay enabled, the reconciliation worker runs every minute by
+default. It checks up to 12 records per pass after 15 minutes without a local
+update. It revisits unresolved orders, authorized attempts, pending refunds,
+recent terminal attempts and refunds, and records with open findings. Recent
+means updated within 24 hours. A ready order with no capture raises a pending
+finding while the booking is pending. A recently expired booking can still
+raise an alert if Razorpay shows a capture that PlaySlot missed.
+
+The worker compares provider identity, amount, currency and state. It also
+flags captures that failed to apply to a booking and differences between
+the provider's refunded total and the sum of successful local refunds.
+Missing provider references require review. A lookup failure leaves an
+existing payment discrepancy open. This process reads provider state and
+records findings. The capture and refund workers own payment and booking
+transitions.
+
+V32 stores the latest finding and timestamps for each checked record in
+`payment.reconciliation_checks`. An open finding resolves after a
+subsequent matching check. Each check uses a five-minute database claim
+and rechecks after 15 minutes. The provider call runs outside the database
+transaction on a dedicated scheduler.
+
+Operators can call `GET /api/v1/admin/payments/reconciliation/alerts` for
+open counts and oldest occurrence by subject and finding. Warning logs
+carry the local record ID when a finding opens or changes. Micrometer
+records `playslot.payment.reconciliation.alerts` for those transitions
+and `playslot.payment.reconciliation.lookup.failures` for failed lookups.
+This query lists the affected records in a read-only database session.
+
+```sql
+SELECT subject_type, subject_id, finding, local_status, provider_status,
+       opened_at, checked_at
+FROM payment.reconciliation_checks
+WHERE finding IS NOT NULL AND resolved_at IS NULL
+ORDER BY opened_at, subject_id;
+```
+
+Set `PLAYSLOT_RAZORPAY_RECONCILIATION_SCHEDULING_ENABLED=false` to pause
+the worker or `PLAYSLOT_RAZORPAY_RECONCILIATION_DELAY_MS` to change the
+interval. Alert routing to an external monitoring service requires a log
+or metrics collector.
+
+[Razorpay payment lookup](https://razorpay.com/docs/api/payments/fetch-with-id)
+[Razorpay order payments](https://razorpay.com/docs/api/orders/fetch-payments)
+[Razorpay refund lookup](https://hdfcbank-collectnow-docs.razorpay.com/api/refunds/fetch-specific-refund-payment/)

@@ -1933,6 +1933,41 @@ paths:
           $ref: "#/components/responses/NotFound"
         "503":
           $ref: "#/components/responses/Unavailable"
+  "/admin/payments/reconciliation/alerts":
+    get:
+      tags: ["Payments"]
+      operationId: "listPaymentReconciliationAlerts"
+      description: "Administrators can read open reconciliation alerts grouped by subject and finding when Razorpay is enabled."
+      responses:
+        "200":
+          description: "Current alert counts and the oldest open record in each group."
+          headers:
+            Cache-Control:
+              schema:
+                const: "no-store"
+          content:
+            "application/json":
+              schema:
+                type: "array"
+                items:
+                  type: "object"
+                  required: ["subject", "finding", "count", "oldestOpenedAt"]
+                  properties:
+                    subject:
+                      enum: ["ORDER", "ATTEMPT", "REFUND"]
+                    finding:
+                      type: "string"
+                    count:
+                      type: "integer"
+                      format: "int64"
+                      minimum: 1
+                    oldestOpenedAt:
+                      type: "string"
+                      format: "date-time"
+        "401":
+          $ref: "#/components/responses/InvalidAccessToken"
+        "403":
+          $ref: "#/components/responses/Forbidden"
   "/webhooks/razorpay":
     post:
       tags: ["Payments"]
