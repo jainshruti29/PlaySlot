@@ -1933,6 +1933,75 @@ paths:
           $ref: "#/components/responses/NotFound"
         "503":
           $ref: "#/components/responses/Unavailable"
+  "/me/payments":
+    get:
+      tags: ["Payments"]
+      operationId: "listCustomerPayments"
+      description: "List payment orders for bookings owned by the authenticated customer. Use the returned cursor only with this list."
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/PageSize"
+      responses:
+        "200":
+          $ref: "#/components/responses/PaymentHistory"
+        "400":
+          $ref: "#/components/responses/InvalidPaymentHistoryRequest"
+        "401":
+          $ref: "#/components/responses/InvalidAccessToken"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  "/admin/payments":
+    get:
+      tags: ["Payments"]
+      operationId: "listAdministratorPayments"
+      description: "List payment orders across bookings. Restricted to platform administrators."
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/PageSize"
+      responses:
+        "200":
+          $ref: "#/components/responses/PaymentHistory"
+        "400":
+          $ref: "#/components/responses/InvalidPaymentHistoryRequest"
+        "401":
+          $ref: "#/components/responses/InvalidAccessToken"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  "/bookings/{bookingId}/receipt":
+    get:
+      tags: ["Payments"]
+      operationId: "getBookingPaymentReceipt"
+      description: "Read the verified payment receipt for a booking owned by the authenticated customer. The receipt remains available after a confirmed booking is cancelled or completed."
+      parameters:
+        - $ref: "#/components/parameters/BookingId"
+      responses:
+        "200":
+          description: "Receipt from the capture applied to the booking."
+          headers:
+            Cache-Control:
+              schema:
+                const: "no-store"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/PaymentReceipt"
+              example:
+                receiptId: "69bdd51b-fba6-4ad6-92e0-5e5ffe873adb"
+                bookingId: "f8f84aaa-4420-4ef5-916c-2eaba5490fc5"
+                paymentId: "3bf47663-aa1b-4b18-838c-4650fc8ce9ab"
+                issuedAt: "2026-12-05T10:01:00Z"
+                summary:
+                  capturedPaise: 1500
+                  refundedPaise: 750
+                  netPaidPaise: 750
+                  currency: "INR"
+                  verifiedAt: "2026-12-05T10:01:00Z"
+        "401":
+          $ref: "#/components/responses/InvalidAccessToken"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   "/admin/payments/reconciliation/alerts":
     get:
       tags: ["Payments"]
@@ -3089,6 +3158,79 @@ components:
           type: "string"
           enum: ["PENDING", "SUBMITTED", "UNKNOWN", "SUCCEEDED", "FAILED"]
       additionalProperties: false
+    PaymentReceipt:
+      type: "object"
+      required: ["receiptId", "bookingId", "paymentId", "issuedAt", "summary"]
+      properties:
+        receiptId:
+          type: "string"
+          format: "uuid"
+        bookingId:
+          type: "string"
+          format: "uuid"
+        paymentId:
+          type: "string"
+          format: "uuid"
+        issuedAt:
+          type: "string"
+          format: "date-time"
+        summary:
+          type: "object"
+          required: ["capturedPaise", "refundedPaise", "netPaidPaise", "currency", "verifiedAt"]
+          properties:
+            capturedPaise:
+              type: "integer"
+              format: "int64"
+              minimum: 1
+            refundedPaise:
+              type: "integer"
+              format: "int64"
+              minimum: 0
+            netPaidPaise:
+              type: "integer"
+              format: "int64"
+              description: "Verified capture less successful refunds."
+            currency:
+              const: "INR"
+            verifiedAt:
+              type: "string"
+              format: "date-time"
+    PaymentHistoryPage:
+      type: "object"
+      required: ["items", "nextCursor", "asOf"]
+      properties:
+        items:
+          type: "array"
+          items:
+            type: "object"
+            required: ["paymentId", "bookingId", "status", "orderAmountPaise", "currency", "createdAt", "receipt"]
+            properties:
+              paymentId:
+                type: "string"
+                format: "uuid"
+              bookingId:
+                type: "string"
+                format: "uuid"
+              status:
+                enum: ["ORDER_PENDING", "ORDER_READY", "ORDER_UNKNOWN", "CAPTURED", "FAILED"]
+              orderAmountPaise:
+                type: "integer"
+                format: "int64"
+                description: "Expected order amount in paise."
+              currency:
+                const: "INR"
+              createdAt:
+                type: "string"
+                format: "date-time"
+              receipt:
+                oneOf:
+                  - $ref: "#/components/schemas/PaymentReceipt"
+                  - type: "null"
+        nextCursor:
+          type: ["string", "null"]
+        asOf:
+          type: "string"
+          format: "date-time"
     PaymentView:
       type: "object"
       required: ["paymentId", "bookingId", "status", "amountPaise", "currency", "refunds"]
@@ -3156,6 +3298,27 @@ components:
           pattern: "Z$"
       additionalProperties: false
   responses:
+    PaymentHistory:
+      description: "Payment orders newest first, with a receipt when the booking has an applied verified capture."
+      headers:
+        Cache-Control:
+          schema:
+            const: "no-store"
+      content:
+        "application/json":
+          schema:
+            $ref: "#/components/schemas/PaymentHistoryPage"
+    InvalidPaymentHistoryRequest:
+      description: "Invalid page size or cursor. Codes: VALIDATION_ERROR, INVALID_CURSOR."
+      content:
+        "application/problem+json":
+          schema:
+            $ref: "#/components/schemas/Problem"
+          example:
+            title: "Bad Request"
+            status: 400
+            code: "INVALID_CURSOR"
+            detail: "Supply a valid cursor for this payment list."
     ValidationError:
       description: "Malformed or invalid request. Codes: VALIDATION_ERROR."
       content:

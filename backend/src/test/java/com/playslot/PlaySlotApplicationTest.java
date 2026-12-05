@@ -37,6 +37,9 @@ class PlaySlotApplicationTest {
     private com.playslot.booking.application.port.out.BookingReadStore bookingReadStore;
 
     @org.springframework.test.context.bean.override.mockito.MockitoBean
+    private com.playslot.payment.application.port.out.PaymentHistoryStore paymentHistoryStore;
+
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
     private com.playslot.booking.application.port.out.CancellationStore cancellationStore;
 
     @org.springframework.test.context.bean.override.mockito.MockitoBean

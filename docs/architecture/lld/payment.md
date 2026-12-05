@@ -325,3 +325,30 @@ or metrics collector.
 [Razorpay payment lookup](https://razorpay.com/docs/api/payments/fetch-with-id)
 [Razorpay order payments](https://razorpay.com/docs/api/orders/fetch-payments)
 [Razorpay refund lookup](https://hdfcbank-collectnow-docs.razorpay.com/api/refunds/fetch-specific-refund-payment/)
+
+## Receipts and payment history (PS-079)
+
+- `GET /api/v1/me/payments` lists payment orders for bookings owned by the
+  authenticated customer.
+- `GET /api/v1/admin/payments` lists orders across customers for platform
+  administrators. Orders under reconciliation remain visible without a receipt.
+- `GET /api/v1/bookings/{bookingId}/receipt` returns receipt data to the booking
+  owner. It returns 404 when the booking is outside the caller's scope or
+  has no applied verified capture.
+
+History uses newest-first keyset pagination by order creation time and
+local order ID. The cursor fixes the order creation cutoff for subsequent
+pages and is scoped to the caller and endpoint. Status and refund totals
+show the database state at the time of each request. Responses use
+`Cache-Control: no-store`.
+
+The receipt ID is the local attempt ID of the capture applied to the booking.
+The captured amount and verification timestamp come from that attempt. The
+issue timestamp comes from the booking's capture application. Confirmed,
+completed and subsequently cancelled bookings retain the same receipt ID.
+Successful refunds are summed in integer paise, and net paid is the capture
+minus that sum. The API distinguishes the expected order amount from the
+captured amount and never uses an unapplied capture to issue a receipt.
+
+This JSON receipt records payment activity. Tax invoice issuance requires
+separately approved requirements.

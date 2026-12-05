@@ -1,21 +1,16 @@
 package com.playslot.booking.api;
 
-import java.nio.charset.StandardCharsets;
-import java.time.Instant;
-import java.time.format.DateTimeParseException;
-import java.util.Base64;
 import java.util.UUID;
 
 import com.playslot.booking.application.port.in.ReadBookings;
 import com.playslot.booking.application.port.in.ReadBookings.Booking;
 import com.playslot.booking.application.port.in.ReadBookings.Cursor;
 import com.playslot.booking.application.port.in.ReadBookings.Page;
-import com.playslot.shared.api.ApiProblemException;
 import com.playslot.shared.api.CursorPage;
 import com.playslot.shared.api.CursorPageRequest;
+import com.playslot.shared.api.CursorToken;
 import jakarta.validation.Valid;
 import org.springframework.http.CacheControl;
-import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -28,8 +23,6 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/v1")
 class BookingHistoryController {
 
-    private static final Instant EARLIEST_CURSOR = Instant.parse("0001-01-01T00:00:00Z");
-    private static final Instant LATEST_CURSOR = Instant.parse("9999-12-31T23:59:59.999999Z");
     private final ReadBookings bookings;
 
     BookingHistoryController(ReadBookings bookings) {
@@ -73,29 +66,13 @@ class BookingHistoryController {
 
     private static CursorPage<Booking> response(Page page, String scope) {
         var cursor = page.nextCursor();
-        String token = cursor == null ? null : Base64.getUrlEncoder().withoutPadding().encodeToString(
-            (scope + "|" + cursor.asOf() + "|" + cursor.createdAt() + "|" + cursor.bookingId())
-                .getBytes(StandardCharsets.US_ASCII));
+        String token = CursorToken.encode(scope, cursor == null ? null
+            : new CursorToken.Position(cursor.asOf(), cursor.createdAt(), cursor.bookingId()));
         return new CursorPage<>(page.items(), token, page.asOf());
     }
 
     private static Cursor decode(String token, String scope) {
-        if (token == null) {
-            return null;
-        }
-        try {
-            String[] parts = new String(Base64.getUrlDecoder().decode(token), StandardCharsets.US_ASCII).split("\\|", -1);
-            if (parts.length != 4 || !scope.equals(parts[0])) {
-                throw new IllegalArgumentException();
-            }
-            Instant asOf = Instant.parse(parts[1]);
-            Instant createdAt = Instant.parse(parts[2]);
-            if (asOf.isAfter(LATEST_CURSOR) || createdAt.isBefore(EARLIEST_CURSOR) || createdAt.isAfter(asOf)) {
-                throw new IllegalArgumentException();
-            }
-            return new Cursor(asOf, createdAt, UUID.fromString(parts[3]));
-        } catch (IllegalArgumentException | DateTimeParseException error) {
-            throw new ApiProblemException(HttpStatus.BAD_REQUEST, "INVALID_CURSOR", "Supply a valid cursor for this booking list.");
-        }
+        var position = CursorToken.decode(scope, token, "Supply a valid cursor for this booking list.");
+        return position == null ? null : new Cursor(position.asOf(), position.createdAt(), position.id());
     }
 }

@@ -7,6 +7,7 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.sql.SQLException;
+import java.time.Instant;
 import java.util.HexFormat;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
@@ -21,6 +22,7 @@ import java.util.concurrent.TimeUnit;
 
 import com.playslot.booking.application.port.in.CancelBooking;
 import com.playslot.booking.application.port.in.ExpireBookingHolds;
+import com.playslot.identity.application.port.out.AccessTokens;
 import com.playslot.payment.application.port.in.ProcessPaymentCaptures;
 import com.playslot.payment.application.port.in.PaymentReconciliationAlerts;
 import com.playslot.payment.application.port.in.ProcessRefunds;
@@ -30,6 +32,7 @@ import com.playslot.payment.application.port.out.CaptureLookup;
 import com.playslot.payment.application.port.out.OrderProvider;
 import com.playslot.payment.application.port.out.PaymentStateLookup;
 import com.playslot.payment.application.port.out.RefundProvider;
+import com.jayway.jsonpath.JsonPath;
 import io.micrometer.core.instrument.MeterRegistry;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -100,6 +103,7 @@ class PaymentSchemaIT {
     @Autowired private ReconcilePayments reconciliation;
     @Autowired private PaymentReconciliationAlerts reconciliationAlerts;
     @Autowired private MeterRegistry metrics;
+    @Autowired private AccessTokens accessTokens;
 
     @TestConfiguration(proxyBeanMethods = false)
     static class FakeProviderConfiguration {
@@ -156,6 +160,91 @@ class PaymentSchemaIT {
     }
 
     @LocalServerPort private int port;
+
+    @Test
+    void returnsVerifiedReceiptAndScopesPaymentHistoryAndCursors() throws Exception {
+        var paid = checkoutOrder(false, 5000);
+        UUID customer = bookingCustomer(paid.booking());
+        var pending = checkoutOrder(false, 10000, customer);
+        var other = checkoutOrder(false);
+        UUID outsider = bookingCustomer(other.booking());
+        String ownerToken = sessionToken(customer, "CUSTOMER");
+        String outsiderToken = sessionToken(outsider, "CUSTOMER");
+        String payment = "pay_receipt079";
+        String uri = "/api/v1/bookings/" + paid.booking() + "/receipt";
+
+        try (var client = HttpClient.newHttpClient()) {
+            assertThat(readPayment(client, uri, ownerToken).statusCode()).isEqualTo(404);
+            captureEvent(client, paid, "evt_capture_ps079", payment, 1500);
+            captureWorker.processDue();
+            var original = readPayment(client, uri, ownerToken);
+            assertThat(original.statusCode()).isEqualTo(200);
+            assertThat(original.headers().firstValue("Cache-Control")).contains("no-store");
+            assertThat(original.body()).doesNotContain(payment, paid.reference());
+            assertThat(JsonPath.<Integer>read(original.body(), "$.summary.capturedPaise")).isEqualTo(1500);
+            assertThat(JsonPath.<Integer>read(original.body(), "$.summary.netPaidPaise")).isEqualTo(1500);
+            assertThat(JsonPath.<String>read(original.body(), "$.summary.currency")).isEqualTo("INR");
+            assertThat(JsonPath.<String>read(original.body(), "$.summary.verifiedAt")).endsWith("Z");
+            assertThat(readPayment(client, uri, outsiderToken).statusCode()).isEqualTo(404);
+            assertThat(readPayment(client, uri, null).statusCode()).isEqualTo(401);
+
+            String history = "/api/v1/me/payments?limit=1";
+            var first = readPayment(client, history, ownerToken);
+            assertThat(first.statusCode()).isEqualTo(200);
+            assertThat(JsonPath.<String>read(first.body(), "$.items[0].bookingId")).isEqualTo(pending.booking().toString());
+            assertThat(JsonPath.<Object>read(first.body(), "$.items[0].receipt")).isNull();
+            String cursor = JsonPath.read(first.body(), "$.nextCursor");
+            var second = readPayment(client, history + "&cursor=" + cursor, ownerToken);
+            assertThat(second.statusCode()).isEqualTo(200);
+            assertThat(JsonPath.<String>read(second.body(), "$.items[0].bookingId")).isEqualTo(paid.booking().toString());
+            assertThat(JsonPath.<Object>read(second.body(), "$.nextCursor")).isNull();
+            assertThat(readPayment(client, history + "&cursor=" + cursor, outsiderToken).statusCode()).isEqualTo(400);
+
+            assertThat(readPayment(client, "/api/v1/admin/payments", outsiderToken).statusCode()).isEqualTo(403);
+            var admin = readPayment(client, "/api/v1/admin/payments?limit=100", sessionToken(outsider, "ADMIN"));
+            assertThat(admin.statusCode()).isEqualTo(200);
+            assertThat(JsonPath.<List<String>>read(admin.body(), "$.items[*].bookingId"))
+                .contains(paid.booking().toString(), pending.booking().toString(), other.booking().toString());
+
+            cancelAsCustomer(paid.booking());
+            refunds.processDue();
+            assertThat(JsonPath.<Integer>read(readPayment(client, uri, ownerToken).body(), "$.summary.refundedPaise"))
+                .isZero();
+            makeRefundDue(payment);
+            refunds.processDue();
+            var refunded = readPayment(client, uri, ownerToken);
+            assertThat(refunded.statusCode()).isEqualTo(200);
+            assertThat(JsonPath.<String>read(refunded.body(), "$.receiptId"))
+                .isEqualTo(JsonPath.<String>read(original.body(), "$.receiptId"));
+            assertThat(JsonPath.<Integer>read(refunded.body(), "$.summary.capturedPaise")).isEqualTo(1500);
+            assertThat(JsonPath.<Integer>read(refunded.body(), "$.summary.refundedPaise")).isEqualTo(750);
+            assertThat(JsonPath.<Integer>read(refunded.body(), "$.summary.netPaidPaise")).isEqualTo(750);
+        }
+    }
+
+    private HttpResponse<String> readPayment(HttpClient client, String path, String token) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
+            .timeout(java.time.Duration.ofSeconds(30));
+        if (token != null) request.header("Authorization", "Bearer " + token);
+        return client.send(request.GET().build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private String sessionToken(UUID user, String role) {
+        UUID session = UUID.randomUUID();
+        jdbc.update("""
+            INSERT INTO identity.user_roles (user_id, role_code, created_at, updated_at)
+            VALUES (?, ?, now(), now()) ON CONFLICT DO NOTHING
+            """, user, role);
+        jdbc.update("""
+            INSERT INTO identity.refresh_sessions (id, user_id, issued_at, idle_expires_at, absolute_expires_at)
+            VALUES (?, ?, now(), now() + interval '1 hour', now() + interval '1 day')
+            """, session, user);
+        return accessTokens.issue(user, session, Instant.now());
+    }
+
+    private UUID bookingCustomer(UUID booking) {
+        return jdbc.queryForObject("SELECT customer_user_id FROM booking.bookings WHERE id = ?", UUID.class, booking);
+    }
 
     @Test
     void detectsPendingAndInconsistentPaymentsAndResolvesRefundAlert() throws Exception {
@@ -294,7 +383,7 @@ class PaymentSchemaIT {
     }
 
     private void cancelAsCustomer(UUID booking) {
-        UUID actor = jdbc.queryForObject("SELECT customer_user_id FROM booking.bookings WHERE id = ?", UUID.class, booking);
+        UUID actor = bookingCustomer(booking);
         var context = SecurityContextHolder.createEmptyContext();
         context.setAuthentication(new JwtAuthenticationToken(
             Jwt.withTokenValue("fixture").header("alg", "HS256").subject(actor.toString()).build(),
@@ -398,7 +487,11 @@ class PaymentSchemaIT {
     }
 
     private CaptureOrder checkoutOrder(boolean expired, int refundBasisPoints) {
-        UUID booking = booking(expired, refundBasisPoints);
+        return checkoutOrder(expired, refundBasisPoints, UUID.randomUUID());
+    }
+
+    private CaptureOrder checkoutOrder(boolean expired, int refundBasisPoints, UUID owner) {
+        UUID booking = booking(expired, refundBasisPoints, owner);
         jdbc.update("""
             INSERT INTO payment.provider_accounts (id, provider_code, merchant_reference)
             VALUES (?, 'RAZORPAY', 'rzp_test_fixture') ON CONFLICT (provider_code, merchant_reference) DO NOTHING
@@ -721,17 +814,20 @@ class PaymentSchemaIT {
     }
 
     private UUID booking(boolean expired, int refundBasisPoints) {
+        return booking(expired, refundBasisPoints, UUID.randomUUID());
+    }
+
+    private UUID booking(boolean expired, int refundBasisPoints, UUID owner) {
         UUID venue = UUID.randomUUID();
         UUID court = UUID.randomUUID();
         UUID slot = UUID.randomUUID();
         UUID booking = UUID.randomUUID();
         UUID claim = UUID.randomUUID();
-        UUID owner = UUID.randomUUID();
         UUID sport = jdbc.queryForObject("SELECT id FROM catalog.sports WHERE code = 'tennis'", UUID.class);
         new TransactionTemplate(transactions).executeWithoutResult(status -> {
             jdbc.update("""
                 INSERT INTO identity.users (id, email_normalized, password_hash, status, created_at, updated_at)
-                VALUES (?, ?, 'fixture-hash', 'ACTIVE', now(), now())
+                VALUES (?, ?, 'fixture-hash', 'ACTIVE', now(), now()) ON CONFLICT (id) DO NOTHING
                 """, owner, owner + "@example.test");
             jdbc.update("""
                 INSERT INTO catalog.venues (id, name, address_line_1, locality, region, postal_code, country_code,
