@@ -1,6 +1,15 @@
 package com.playslot;
 
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.sql.SQLException;
+import java.util.HexFormat;
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.UUID;
@@ -12,6 +21,7 @@ import com.playslot.payment.application.port.in.SandboxPaymentOrders;
 import com.playslot.payment.application.port.out.OrderProvider;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -36,11 +46,16 @@ import org.testcontainers.utility.DockerImageName;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-@SpringBootTest(properties = {
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
+    "server.address=127.0.0.1",
     "playslot.booking.expiry.enabled=false",
     "playslot.payment.razorpay.enabled=true",
     "playslot.payment.razorpay.key-id=rzp_test_fixture",
-    "playslot.payment.razorpay.key-secret=fixture-only"
+    "playslot.payment.razorpay.key-secret=fixture-only",
+    "playslot.payment.razorpay.webhook.enabled=true",
+    "playslot.payment.razorpay.webhook.account-id=acc_fixture",
+    "playslot.payment.razorpay.webhook.secret=fixture-webhook",
+    "playslot.payment.razorpay.webhook.previous-secret=fixture-previous"
 })
 @Testcontainers
 class PaymentSchemaIT {
@@ -86,6 +101,97 @@ class PaymentSchemaIT {
             return new Created("order_" + operationId.toString().replace("-", ""), amountPaise, currency,
                 operationId.toString());
         }
+    }
+
+    @LocalServerPort private int port;
+
+    @Test
+    void webhookRequiresSignatureOverExactBytesAndMatchingAccount() throws Exception {
+        String body = webhookBody("payment.captured");
+        try (var client = HttpClient.newHttpClient()) {
+            String signature = sign(body, "fixture-webhook");
+            assertThat(sendWebhook(client, "evt_changed_bytes", body + " ", signature)).isEqualTo(401);
+            assertThat(sendWebhook(client, "evt_unsigned", body, null)).isEqualTo(401);
+            assertThat(sendWebhook(client, "evt_bad_signature", body, "invalid")).isEqualTo(401);
+            String wrongAccount = body.replace("acc_fixture", "acc_different");
+            assertThat(sendWebhook(client, "evt_wrong_account", wrongAccount, sign(wrongAccount, "fixture-webhook")))
+                .isEqualTo(401);
+            assertThat(sendWebhook(client, "evt_invalid_json", "{", sign("{", "fixture-webhook"))).isEqualTo(400);
+            String duplicateField = body.replace("\"event\":", "\"event\":\"order.paid\",\"event\":");
+            assertThat(sendWebhook(client, "evt_duplicate_field", duplicateField, sign(duplicateField, "fixture-webhook")))
+                .isEqualTo(400);
+            String oversized = body + " ".repeat(256 * 1024);
+            assertThat(sendWebhook(client, "evt_oversized", oversized, sign(oversized, "fixture-webhook"))).isEqualTo(400);
+            assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM payment.payment_events WHERE provider_event_id IN (
+                    'evt_changed_bytes','evt_unsigned','evt_bad_signature','evt_wrong_account',
+                    'evt_invalid_json','evt_duplicate_field','evt_oversized')
+                """, Integer.class)).isZero();
+        }
+    }
+
+    @Test
+    void webhookAcknowledgesReplaysAndQueuesOutOfOrderEvidence() throws Exception {
+        var order = order();
+        String capture = webhookBody("payment.captured");
+        String authorized = webhookBody("payment.authorized");
+        try (var client = HttpClient.newHttpClient(); var workers = Executors.newFixedThreadPool(2)) {
+            String signature = sign(capture, "fixture-webhook");
+            var first = workers.submit(() -> sendWebhook(client, "evt_capture_ps075", capture, signature));
+            var second = workers.submit(() -> sendWebhook(client, "evt_capture_ps075", capture, signature));
+            assertThat(List.of(first.get(25, TimeUnit.SECONDS), second.get(25, TimeUnit.SECONDS)))
+                .containsExactly(204, 204);
+            assertThat(sendWebhook(client, "evt_authorized_ps075", authorized, sign(authorized, "fixture-previous")))
+                .isEqualTo(204);
+            assertThat(sendWebhook(client, "evt_capture_ps075", authorized, sign(authorized, "fixture-webhook")))
+                .isEqualTo(204);
+            assertThat(sendWebhook(client, "evt_capture_ps075", authorized, sign(authorized, "fixture-webhook")))
+                .isEqualTo(204);
+            String ignored = webhookBody("payment.pending");
+            assertThat(sendWebhook(client, "evt_ignored_ps075", ignored, sign(ignored, "fixture-webhook")))
+                .isEqualTo(204);
+        }
+        assertThat(jdbc.queryForList("""
+            SELECT event_type FROM payment.payment_events
+            WHERE provider_event_id IN ('evt_capture_ps075','evt_authorized_ps075') AND status = 'RECEIVED'
+              AND provider_order_id = 'order_shared' AND provider_payment_id = 'pay_fixture'
+            """, String.class)).containsExactlyInAnyOrder("payment.captured", "payment.authorized");
+        assertThat(jdbc.queryForObject("""
+            SELECT body_sha256 FROM payment.payment_events WHERE provider_event_id = 'evt_capture_ps075'
+            """, byte[].class)).isEqualTo(MessageDigest.getInstance("SHA-256").digest(capture.getBytes(StandardCharsets.UTF_8)));
+        assertThat(jdbc.queryForObject("""
+            SELECT count(*) FROM payment.payment_event_conflicts WHERE provider_event_id = 'evt_capture_ps075'
+            """, Integer.class)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("""
+            SELECT count(*) FROM payment.payment_events WHERE provider_event_id = 'evt_ignored_ps075'
+              AND status = 'IGNORED' AND processed_at IS NOT NULL
+            """, Integer.class)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT status FROM payment.payment_orders WHERE id = ?", String.class, order.id()))
+            .isEqualTo("ORDER_READY");
+        assertThat(jdbc.queryForObject("SELECT status FROM booking.bookings WHERE id = ?", String.class, order.booking()))
+            .isEqualTo("PENDING_PAYMENT");
+    }
+
+    private int sendWebhook(HttpClient client, String eventId, String body, String signature) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/v1/webhooks/razorpay"))
+            .header("Content-Type", "application/json").header("X-Razorpay-Event-Id", eventId)
+            .timeout(java.time.Duration.ofSeconds(20)).POST(HttpRequest.BodyPublishers.ofString(body));
+        if (signature != null) request.header("X-Razorpay-Signature", signature);
+        return client.send(request.build(), HttpResponse.BodyHandlers.discarding()).statusCode();
+    }
+
+    private static String webhookBody(String type) {
+        return """
+            { "entity": "event", "account_id": "acc_fixture", "event": "%s",
+              "payload": {"payment":{"entity":{"id":"pay_fixture", "order_id":"order_shared",
+                "email":"fixture@example.test","card":{"last4":"0000"}}}} }
+            """.formatted(type);
+    }
+
+    private static String sign(String body, String secret) throws Exception {
+        var mac = Mac.getInstance("HmacSHA256");
+        mac.init(new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+        return HexFormat.of().formatHex(mac.doFinal(body.getBytes(StandardCharsets.UTF_8)));
     }
 
     @Test

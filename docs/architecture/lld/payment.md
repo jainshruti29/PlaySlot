@@ -198,3 +198,27 @@ a sandbox payment can progress from awaiting verification to captured in
 PlaySlot.
 
 [Razorpay Standard Checkout](https://razorpay.com/docs/payments/payment-gateway/web-integration/standard/integration-steps)
+
+
+## Razorpay webhook ingress (PS-075)
+
+Enable `PLAYSLOT_RAZORPAY_WEBHOOK_ENABLED` and configure
+`PLAYSLOT_RAZORPAY_WEBHOOK_ACCOUNT_ID`, `PLAYSLOT_RAZORPAY_WEBHOOK_SECRET`,
+and the same `PLAYSLOT_RAZORPAY_KEY_ID` used for sandbox orders. An optional
+`PLAYSLOT_RAZORPAY_WEBHOOK_PREVIOUS_SECRET` supports deliveries signed before
+a secret rotation. Remove it after the retry window.
+
+The webhook endpoint accepts JSON bodies up to 256 KiB. It verifies the
+signature over the original bytes before parsing and checks the signed
+account ID. Supported events are recorded as `RECEIVED`, which serves as
+the durable verification queue. Valid unsupported types are recorded as
+`IGNORED`. The endpoint returns 204 after the receipt or duplicate decision
+commits. An identical replay creates no new receipt. If the same event ID
+carries a different signed body, V29 records the conflicting digest and
+preserves the original receipt for investigation.
+
+The inbox persists normalized object IDs and the SHA-256 digest. Provider
+confirmation and booking transitions are separate processing steps, so
+delivery order cannot change booking or payment state at ingress.
+
+[Razorpay webhook signature and delivery guidance](https://razorpay.com/docs/webhooks/validate-test)

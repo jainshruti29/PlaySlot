@@ -49,7 +49,8 @@ class SecurityConfiguration {
     ) throws Exception {
         var paths = PathPatternRequestMatcher.withDefaults();
         var apiRequests = paths.matcher("/api/**");
-        var authRequests = new OrRequestMatcher(
+        var requestsWithOwnAuthentication = new OrRequestMatcher(
+            paths.matcher(HttpMethod.POST, "/api/v1/webhooks/razorpay"),
             paths.matcher(HttpMethod.POST, "/api/v1/auth/register"),
             paths.matcher(HttpMethod.POST, "/api/v1/auth/login"),
             paths.matcher(HttpMethod.POST, "/api/v1/auth/refresh"),
@@ -82,7 +83,7 @@ class SecurityConfiguration {
                 .accessDeniedHandler((request, response, exception) ->
                     resolver.resolveException(request, response, null, forbidden())))
             .oauth2ResourceServer(oauth -> oauth.authenticationEntryPoint(entryPoint)
-                .bearerTokenResolver(request -> authRequests.matches(request) ? null : bearer.resolve(request))
+                .bearerTokenResolver(request -> requestsWithOwnAuthentication.matches(request) ? null : bearer.resolve(request))
                 .jwt(jwt -> jwt.decoder(decoder).jwtAuthenticationConverter(token -> {
                     var roles = sessions.activeRoles(UUID.fromString(token.getSubject()),
                         UUID.fromString(token.getClaimAsString("sid")), clock.instant())
@@ -92,7 +93,7 @@ class SecurityConfiguration {
                 })))
             .authorizeHttpRequests(requests -> requests
                 .requestMatchers(HttpMethod.GET, "/actuator/health").permitAll()
-                .requestMatchers(authRequests).permitAll()
+                .requestMatchers(requestsWithOwnAuthentication).permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/v1/me").authenticated()
                 .requestMatchers(HttpMethod.PATCH, "/api/v1/me").authenticated()
                 .requestMatchers(HttpMethod.POST, "/api/v1/me/password").authenticated()

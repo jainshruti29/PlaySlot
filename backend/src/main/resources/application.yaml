@@ -41,6 +41,11 @@ playslot:
       enabled: "${PLAYSLOT_RAZORPAY_ENABLED:false}"
       key-id: "${PLAYSLOT_RAZORPAY_KEY_ID:}"
       key-secret: "${PLAYSLOT_RAZORPAY_KEY_SECRET:}"
+      webhook:
+        enabled: "${PLAYSLOT_RAZORPAY_WEBHOOK_ENABLED:false}"
+        account-id: "${PLAYSLOT_RAZORPAY_WEBHOOK_ACCOUNT_ID:}"
+        secret: "${PLAYSLOT_RAZORPAY_WEBHOOK_SECRET:}"
+        previous-secret: "${PLAYSLOT_RAZORPAY_WEBHOOK_PREVIOUS_SECRET:}"
   booking:
     hold-duration: "${PLAYSLOT_BOOKING_HOLD_DURATION:PT5M}"
     cancellation:

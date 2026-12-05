@@ -1944,7 +1944,7 @@ paths:
         - $ref: "#/components/parameters/RazorpayEventId"
       requestBody:
         required: true
-        description: "Provider JSON sent as raw bytes. The adapter verifies these exact bytes before decoding."
+        description: "Provider JSON, up to 256 KiB. The adapter verifies the exact raw bytes and the account before accepting the event."
         content:
           "application/json":
             schema:
@@ -1952,7 +1952,7 @@ paths:
               additionalProperties: true
       responses:
         "204":
-          description: "Receipt accepted, already recorded, or valid event type ignored."
+          description: "Receipt accepted, already recorded, conflicting evidence recorded for investigation, or valid event type ignored."
         "400":
           description: "Malformed or invalid request. Codes: INVALID_WEBHOOK_PAYLOAD."
           content:
