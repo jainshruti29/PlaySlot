@@ -6,6 +6,7 @@ import { ApiError } from '../api/client';
 import { useSession } from '../auth/session';
 import { bookingApi, isId } from './bookingApi';
 import type { Booking, BookingStatus, Selection } from './bookingApi';
+import PaymentCheckout from './PaymentCheckout';
 
 const labels: Record<BookingStatus, string> = {
   PENDING_PAYMENT: 'Pending payment',
@@ -234,13 +235,22 @@ export function BookingDetailsPage() {
                 <span role="timer" aria-live="off">
                   {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')}
                 </span>
-                . Payment is not yet available.
+                .
               </Alert>
             ) : (
               <Alert severity="warning">
                 The hold deadline passed. Refresh to check the latest booking status.
               </Alert>
             ))}
+          {profile && booking.holdExpiresAt && (
+            <PaymentCheckout
+              key={profile.accountId + booking.bookingId}
+              actorId={profile.accountId}
+              booking={booking}
+              canPay={seconds !== null && seconds > 0}
+              onStatusChange={() => void details.refetch()}
+            />
+          )}
           <Button onClick={() => void details.refetch()} disabled={details.isFetching}>
             Refresh status
           </Button>

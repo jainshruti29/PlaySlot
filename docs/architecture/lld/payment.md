@@ -176,3 +176,25 @@ recorded as `ORDER_UNKNOWN`. Recovery of interrupted `ORDER_PENDING` and
 slice returns a payment order while the booking remains pending payment.
 
 [Razorpay Orders API](https://razorpay.com/docs/api/orders/create/)
+
+
+## Customer sandbox checkout (PS-074)
+
+The booking status page requests the existing payment order from PlaySlot
+and loads Standard Checkout on demand. The modal uses the server-provided
+Test Mode key ID, order ID, amount and currency. The UI disables checkout
+when the booking hold is no longer payable.
+
+A success callback changes the UI to awaiting server verification and
+refreshes both payment and booking state. The payment endpoint alone can
+report a verified capture. The booking endpoint alone can report reservation
+confirmation. Closing the modal or receiving an attempt failure leaves
+the customer's existing hold available for retry until its deadline.
+
+The browser retains only the local payment ID and whether it is awaiting
+verification in session storage scoped to the account and booking. Callback
+fields are discarded. Server-side capture verification must be enabled before
+a sandbox payment can progress from awaiting verification to captured in
+PlaySlot.
+
+[Razorpay Standard Checkout](https://razorpay.com/docs/payments/payment-gateway/web-integration/standard/integration-steps)

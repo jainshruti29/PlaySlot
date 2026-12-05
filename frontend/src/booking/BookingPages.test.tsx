@@ -1,10 +1,31 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, expect, it, vi } from 'vitest';
 import { BookingDetailsPage, BookingHistoryPage, CheckoutPage } from './BookingPages';
+
+const gateway = vi.hoisted(() => ({
+  open: vi.fn(),
+  close: vi.fn(),
+  options: undefined as { handler: () => void; modal: { ondismiss: () => void } } | undefined,
+  failed: undefined as (() => void) | undefined,
+}));
+
+vi.mock('./razorpayCheckout', () => ({
+  loadRazorpay: async () =>
+    class {
+      constructor(options: NonNullable<typeof gateway.options>) {
+        gateway.options = options;
+      }
+      open = gateway.open;
+      close = gateway.close;
+      on = (_event: string, handler: () => void) => {
+        gateway.failed = handler;
+      };
+    },
+}));
 
 vi.mock('../auth/session', () => ({
   session: {
@@ -71,6 +92,10 @@ function mount(path: string, reply: (url: URL, request?: RequestInit) => Respons
 
 afterEach(() => {
   cleanup();
+  sessionStorage.clear();
+  gateway.options = undefined;
+  gateway.failed = undefined;
+  gateway.open.mockClear();
   vi.unstubAllGlobals();
 });
 
@@ -131,4 +156,93 @@ it('loads the next page of booking history using the server cursor', async () =>
   await user.click(screen.getByRole('button', { name: 'Load more bookings' }));
   expect(await screen.findByText('Cancelled', undefined, waitForUi)).toBeTruthy();
   expect(screen.getAllByRole('link', { name: 'View booking' })).toHaveLength(2);
+}, 15000);
+
+function payment(status = 'ORDER_READY') {
+  return {
+    bookingId: id(5),
+    paymentId: id(10),
+    status,
+    amountPaise: 47525,
+    currency: 'INR',
+    checkout:
+      status === 'ORDER_READY'
+        ? { providerOrderId: 'order_fixture', checkoutKeyId: 'rzp_test_fixture' }
+        : null,
+  };
+}
+
+it('uses the server order and waits for a server capture after the browser callback', async () => {
+  const hold = booking(new Date(Date.now() + 300000).toISOString());
+  let serverState = 'ORDER_READY';
+  const { user, fetcher } = mount(`/bookings/${id(5)}`, (url) =>
+    Response.json(url.pathname.includes('/payment-orders') ? payment(serverState) : hold),
+  );
+  await user.click(await screen.findByRole('button', { name: 'Pay with Razorpay' }, waitForUi));
+  await waitFor(() => expect(gateway.open).toHaveBeenCalledOnce(), waitForUi);
+  expect(gateway.options).toMatchObject({
+    order_id: 'order_fixture',
+    key: 'rzp_test_fixture',
+    amount: 47525,
+    currency: 'INR',
+  });
+  const sent = fetcher.mock.calls.find(([, request]) => request?.method === 'POST');
+  expect(new Headers(sent?.[1]?.headers).get('Idempotency-Key')).toBe(id(5));
+  expect(sent?.[1]?.body).toBeUndefined();
+
+  act(() => gateway.options?.handler());
+  expect(
+    await screen.findByText(/Waiting for server verification/, undefined, waitForUi),
+  ).toBeTruthy();
+  expect(screen.queryByText(/Payment captured/)).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Pay with Razorpay' })).toBeNull();
+
+  serverState = 'CAPTURED';
+  await waitFor(
+    () =>
+      expect(
+        (screen.getByRole('button', { name: 'Refresh payment status' }) as HTMLButtonElement)
+          .disabled,
+      ).toBe(false),
+    waitForUi,
+  );
+  await user.click(screen.getByRole('button', { name: 'Refresh payment status' }));
+  expect(await screen.findByText(/Payment captured/, undefined, waitForUi)).toBeTruthy();
+  expect(screen.getByText('Pending payment')).toBeTruthy();
+}, 15000);
+
+it.each(['dismissed', 'failed'])(
+  'keeps the hold payable after a %s checkout',
+  async (outcome) => {
+    const hold = booking(new Date(Date.now() + 300000).toISOString());
+    const { user } = mount(`/bookings/${id(5)}`, (url) =>
+      Response.json(url.pathname.includes('/payment-orders') ? payment() : hold),
+    );
+    await user.click(await screen.findByRole('button', { name: 'Pay with Razorpay' }, waitForUi));
+    await waitFor(() => expect(gateway.open).toHaveBeenCalledOnce(), waitForUi);
+    act(() => {
+      if (outcome === 'failed') gateway.failed?.();
+      gateway.options?.modal.ondismiss();
+    });
+    expect(
+      await screen.findByText(
+        outcome === 'failed' ? /reported a failed attempt/ : /Checkout closed/,
+        undefined,
+        waitForUi,
+      ),
+    ).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Pay with Razorpay' })).toBeTruthy();
+    expect(screen.getByText('Pending payment')).toBeTruthy();
+  },
+  15000,
+);
+
+it('shows a pending order without opening the gateway', async () => {
+  const hold = booking(new Date(Date.now() + 300000).toISOString());
+  const { user } = mount(`/bookings/${id(5)}`, (url) =>
+    Response.json(url.pathname.includes('/payment-orders') ? payment('ORDER_PENDING') : hold),
+  );
+  await user.click(await screen.findByRole('button', { name: 'Pay with Razorpay' }, waitForUi));
+  expect(await screen.findByText(/Payment order is pending/, undefined, waitForUi)).toBeTruthy();
+  expect(gateway.open).not.toHaveBeenCalled();
 }, 15000);
