@@ -19,6 +19,34 @@ tags:
   - name: "Notifications"
   - name: "Operations"
 paths:
+  "/admin/outbox":
+    get:
+      tags: ["Operations"]
+      operationId: "getBusinessOutboxStatus"
+      description: "A platform administrator can inspect outbox backlog and paginated terminal publication failures."
+      parameters:
+        - name: "before"
+          in: "query"
+          schema: { type: "integer", format: "int64", minimum: 1 }
+        - name: "limit"
+          in: "query"
+          schema: { type: "integer", minimum: 1, maximum: 100, default: 20 }
+      responses:
+        "200":
+          description: "Backlog counts, the oldest pending event, and a page of terminal failures."
+          headers:
+            Cache-Control:
+              schema: { const: "no-store" }
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/BusinessOutboxStatus"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/InvalidAccessToken"
+        "403":
+          $ref: "#/components/responses/Forbidden"
   "/admin/dashboard":
     get:
       tags: ["Operations"]
@@ -2343,6 +2371,28 @@ components:
         maximum: 100
         default: 20
   schemas:
+    BusinessOutboxStatus:
+      type: "object"
+      required: [pending, failed, oldestPendingAt, failures, nextBefore]
+      properties:
+        pending: { type: "integer", format: "int64", minimum: 0 }
+        failed: { type: "integer", format: "int64", minimum: 0 }
+        oldestPendingAt: { type: ["string", "null"], format: "date-time" }
+        nextBefore: { type: ["integer", "null"], format: "int64" }
+        failures:
+          type: "array"
+          maxItems: 100
+          items:
+            type: "object"
+            required: [sequence, eventId, eventType, bookingId, attempts, occurredAt, errorCode]
+            properties:
+              sequence: { type: "integer", format: "int64" }
+              eventId: { type: "string", format: "uuid" }
+              eventType: { type: "string" }
+              bookingId: { type: "string", format: "uuid" }
+              attempts: { type: "integer", minimum: 1 }
+              occurredAt: { type: "string", format: "date-time" }
+              errorCode: { enum: ["PUBLICATION_ERROR", "LEASE_EXHAUSTED"] }
     AdminDashboardSummary:
       type: "object"
       required: [asOf, users, activeUsers, venues, publishedVenues, venuesInReview, bookings, confirmedBookings, pendingBookings, openPaymentFindings, captureReviewCases, expiredHoldsAwaitingRelease, pendingCaptureEvents, unresolvedRefunds]

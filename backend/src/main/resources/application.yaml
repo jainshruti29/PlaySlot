@@ -36,6 +36,8 @@ spring:
       mode: never
 
 playslot:
+  outbox:
+    scheduling-enabled: "${PLAYSLOT_OUTBOX_SCHEDULING_ENABLED:true}"
   payment:
     razorpay:
       enabled: "${PLAYSLOT_RAZORPAY_ENABLED:false}"

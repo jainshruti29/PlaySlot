@@ -48,10 +48,14 @@ import static org.assertj.core.api.Assertions.assertThat;
     "server.address=127.0.0.1",
     "playslot.booking.expiry.enabled=false",
     "playslot.mail.venue-decision-scheduling-enabled=false",
+    "playslot.outbox.scheduling-enabled=false",
     "spring.autoconfigure.exclude=org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration"
 })
 @Import(ApiConventionsTest.Fixtures.class)
 class ApiConventionsTest {
+
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
+    private com.playslot.notification.application.port.out.BusinessOutbox businessOutbox;
 
     @org.springframework.test.context.bean.override.mockito.MockitoBean
     private com.playslot.notification.application.port.in.QueueVenueDecisionEmail venueDecisionEmails;

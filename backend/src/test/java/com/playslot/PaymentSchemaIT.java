@@ -67,6 +67,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
     "server.address=127.0.0.1",
     "playslot.booking.expiry.enabled=false",
     "playslot.mail.venue-decision-scheduling-enabled=false",
+    "playslot.outbox.scheduling-enabled=false",
     "playslot.payment.razorpay.enabled=true",
     "playslot.payment.razorpay.key-id=rzp_test_fixture",
     "playslot.payment.razorpay.key-secret=fixture-only",
@@ -107,6 +108,7 @@ class PaymentSchemaIT {
     @Autowired private PaymentReconciliationAlerts reconciliationAlerts;
     @Autowired private MeterRegistry metrics;
     @Autowired private AccessTokens accessTokens;
+    @Autowired private com.playslot.notification.application.port.in.PublishBusinessEvents outbox;
     @Autowired private com.playslot.notification.application.port.in.DispatchVenueDecisionEmails venueDecisionEmails;
     @org.springframework.test.context.bean.override.mockito.MockitoBean
     private org.springframework.mail.javamail.JavaMailSender mail;
@@ -168,6 +170,91 @@ class PaymentSchemaIT {
     }
 
     @LocalServerPort private int port;
+
+    @Test
+    void outboxRollsBackWithItsSourceThenPublishesWithRetriesAndExposesTerminalFailures() throws Exception {
+        var order = checkoutOrder(false);
+        UUID rolledBack = UUID.randomUUID();
+        new TransactionTemplate(transactions).executeWithoutResult(tx -> {
+            jdbc.update("""
+                INSERT INTO booking.outbox_events (id, booking_id, event_type, occurred_at)
+                VALUES (?, ?, 'BOOKING_CANCELLED', now())
+                """, rolledBack, order.booking());
+            assertThat(outboxStatus(rolledBack)).isEqualTo("PENDING");
+            tx.setRollbackOnly();
+        });
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM notification.business_outbox WHERE event_id = ?",
+            Integer.class, rolledBack)).isZero();
+        try (var client = HttpClient.newHttpClient()) {
+            captureEvent(client, order, "evt_outbox085", "pay_outbox085", 1500);
+            captureWorker.processDue();
+            cancelAsCustomer(order.booking());
+            assertThat(jdbc.queryForList("""
+                SELECT event_type FROM notification.business_outbox WHERE booking_id = ?
+                """, String.class, order.booking())).containsExactlyInAnyOrder("BOOKING_HELD", "PAYMENT_ORDER_READY",
+                    "PAYMENT_CAPTURED", "BOOKING_CONFIRMED", "BOOKING_CANCELLED", "REFUND_REQUIRED");
+            refunds.processDue();
+            assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM payment.refunds r JOIN payment.payment_attempts a ON a.id = r.payment_attempt_id
+                WHERE a.provider_payment_id = 'pay_outbox085'
+                """, Integer.class)).isZero();
+
+            UUID retry = businessEvent(order.booking(), "BOOKING_CONFIRMED");
+            UUID terminal = businessEvent(order.booking(), "BOOKING_CANCELLED");
+            jdbc.update("UPDATE notification.business_outbox SET attempts = 7 WHERE event_id = ?", terminal);
+            // Reject these two rows at the real persistence sink in the disposable database.
+            jdbc.execute("""
+                ALTER TABLE notification.published_business_events ADD CONSTRAINT fixture_publication_failure
+                CHECK (event_id NOT IN ('%s', '%s'))
+                """.formatted(retry, terminal));
+            try (var workers = Executors.newFixedThreadPool(2)) {
+                var first = workers.submit(this::publishQueuedEvents);
+                var second = workers.submit(this::publishQueuedEvents);
+                first.get(60, TimeUnit.SECONDS);
+                second.get(60, TimeUnit.SECONDS);
+                assertThat(outboxStatus(retry)).isEqualTo("PENDING");
+                assertThat(outboxStatus(terminal)).isEqualTo("FAILED");
+                assertThat(jdbc.queryForObject("""
+                    SELECT next_attempt_at > clock_timestamp() FROM notification.business_outbox WHERE event_id = ?
+                    """, Boolean.class, retry)).isTrue();
+                UUID customer = bookingCustomer(order.booking());
+                String endpoint = "/api/v1/admin/outbox";
+                assertThat(readPayment(client, endpoint, null).statusCode()).isEqualTo(401);
+                assertThat(readPayment(client, endpoint, sessionToken(customer, "CUSTOMER")).statusCode()).isEqualTo(403);
+                var failures = readPayment(client, endpoint + "?limit=1", sessionToken(customer, "ADMIN"));
+                assertThat(failures.statusCode()).isEqualTo(200);
+                assertThat(JsonPath.<String>read(failures.body(), "$.failures[0].eventId")).isEqualTo(terminal.toString());
+                assertThat(JsonPath.<String>read(failures.body(), "$.failures[0].errorCode")).isEqualTo("PUBLICATION_ERROR");
+            } finally {
+                jdbc.execute("ALTER TABLE notification.published_business_events DROP CONSTRAINT fixture_publication_failure");
+            }
+            jdbc.update("UPDATE notification.business_outbox SET next_attempt_at = now() WHERE event_id = ?", retry);
+            publishQueuedEvents();
+            publishQueuedEvents();
+            assertThat(outboxStatus(retry)).isEqualTo("PUBLISHED");
+            assertThat(outboxStatus(terminal)).isEqualTo("FAILED");
+            assertThat(jdbc.queryForList("""
+                SELECT event_type FROM notification.business_event_feed WHERE booking_id = ?
+                """, String.class, order.booking())).containsExactlyInAnyOrder("BOOKING_HELD", "PAYMENT_ORDER_READY",
+                    "PAYMENT_CAPTURED", "BOOKING_CONFIRMED", "REFUND_REQUIRED");
+            refunds.processDue();
+            assertThat(refundState("pay_outbox085").status()).isEqualTo("SUBMITTED");
+        }
+    }
+
+    private void publishQueuedEvents() {
+        for (int batch = 0; batch < 8; batch++) outbox.publishDue();
+    }
+
+    private UUID businessEvent(UUID booking, String type) {
+        return jdbc.queryForObject("SELECT event_id FROM notification.business_outbox WHERE booking_id = ? AND event_type = ?",
+            UUID.class, booking, type);
+    }
+
+    private String outboxStatus(UUID event) {
+        return jdbc.queryForObject("SELECT status FROM notification.business_outbox WHERE event_id = ?",
+            String.class, event);
+    }
 
     @Test
     void venueReviewAuditsDecisionsAndQueuesRetryableOwnerEmail() throws Exception {
@@ -470,6 +557,7 @@ class PaymentSchemaIT {
                 .contains(paid.booking().toString(), pending.booking().toString(), other.booking().toString());
 
             cancelAsCustomer(paid.booking());
+            publishQueuedEvents();
             refunds.processDue();
             assertThat(JsonPath.<Integer>read(readPayment(client, uri, ownerToken).body(), "$.summary.refundedPaise"))
                 .isZero();
@@ -627,6 +715,7 @@ class PaymentSchemaIT {
         cancelAsCustomer(full.booking());
         cancelAsCustomer(partial.booking());
 
+        publishQueuedEvents();
         refunds.processDue();
         assertThat(refundState("pay_full077")).isEqualTo(new RefundState(1500, "FAILED"));
         assertThat(refundState("pay_partial077")).isEqualTo(new RefundState(750, "UNKNOWN"));

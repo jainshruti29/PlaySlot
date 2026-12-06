@@ -352,3 +352,27 @@ captured amount and never uses an unapplied capture to issue a receipt.
 
 This JSON receipt records payment activity. Tax invoice issuance requires
 separately approved requirements.
+
+## Transactional business outbox (PS-085)
+
+Booking holds and expiry, confirmation, cancellation and refund requests,
+payment order outcomes, payment capture or failure, and terminal refund
+outcomes enqueue within their source database transaction. V36 preserves
+the UUIDs of existing booking outbox rows. Events carry the event UUID,
+type, booking ID, local source record ID and event timestamp. Consumers
+can load the current business state using those local references.
+
+The scheduler claims up to 32 due rows with row locks and a one-minute
+lease. The PostgreSQL publication feed and the acknowledgement commit
+together. The feed is keyed by event UUID. The refund worker processes
+published refund requests and retains its existing deduplication receipt.
+A retry can reorder events, so consumers look up authoritative state
+and handle duplicates using durable receipts.
+
+Publication has eight attempts with exponential backoff. Terminal
+failures remain stored and produce a warning with the event UUID and
+a sanitized code. Administrators can inspect failure pages, pending
+counts and oldest pending age at `GET /api/v1/admin/outbox`. Set
+`PLAYSLOT_OUTBOX_SCHEDULING_ENABLED=false` to pause publication while
+business transactions continue to enqueue. Refund requests resume
+processing after publication resumes.

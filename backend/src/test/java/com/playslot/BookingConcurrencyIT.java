@@ -39,6 +39,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 @SpringBootTest(properties = {
     "playslot.booking.expiry.enabled=false",
+    "playslot.mail.venue-decision-scheduling-enabled=false",
+    "playslot.outbox.scheduling-enabled=false",
     "playslot.booking.hold-duration=PT23H"
 })
 @Testcontainers
@@ -259,8 +261,9 @@ class BookingConcurrencyIT {
                     UPDATE booking.court_claims SET kind = 'BOOKED', hold_expires_at = NULL WHERE booking_id = ?
                     """, booking);
                 jdbc.update("""
-                    UPDATE booking.bookings SET status = 'CONFIRMED', confirmed_at = clock_timestamp(),
-                        updated_at = clock_timestamp() WHERE id = ?
+                    UPDATE booking.bookings SET status = 'CONFIRMED',
+                        confirmed_at = greatest(created_at, statement_timestamp()),
+                        updated_at = greatest(updated_at, statement_timestamp()) WHERE id = ?
                     """, booking);
                 return true;
             }));

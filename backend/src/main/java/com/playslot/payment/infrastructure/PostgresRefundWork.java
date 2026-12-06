@@ -23,10 +23,11 @@ class PostgresRefundWork implements RefundWork {
     @Transactional
     public void enqueueCancellations(String merchant) {
         var events = jdbc.query("""
-            SELECT e.id, a.id, a.provider_account_id, a.currency, a.captured_paise,
+            SELECT e.event_id, a.id, a.provider_account_id, a.currency, a.captured_paise,
                 CASE WHEN ca.actor_scope = 'VENUE' THEN 10000
                     ELSE coalesce((b.cancellation_policy_snapshot->>'refundBasisPoints')::integer, 10000) END
-            FROM booking.outbox_events e
+            FROM notification.published_business_events published
+            JOIN notification.business_outbox e ON e.event_id = published.event_id
             JOIN booking.bookings b ON b.id = e.booking_id AND b.status = 'CANCELLED'
             JOIN booking.cancellation_audit ca ON ca.booking_id = b.id
             JOIN booking.capture_applications x ON x.booking_id = b.id
@@ -34,8 +35,8 @@ class PostgresRefundWork implements RefundWork {
             JOIN payment.provider_accounts p ON p.id = a.provider_account_id
             WHERE p.provider_code = 'RAZORPAY' AND p.merchant_reference = ? AND p.enabled
               AND e.event_type = 'REFUND_REQUIRED'
-              AND NOT EXISTS (SELECT 1 FROM payment.refund_cancellation_receipts r WHERE r.event_id = e.id)
-            ORDER BY e.occurred_at, e.id LIMIT 8 FOR UPDATE OF e SKIP LOCKED
+              AND NOT EXISTS (SELECT 1 FROM payment.refund_cancellation_receipts r WHERE r.event_id = e.event_id)
+            ORDER BY published.published_at, e.event_id LIMIT 8 FOR UPDATE OF published SKIP LOCKED
             """, (row, index) -> new Event(row.getObject(1, UUID.class), row.getObject(2, UUID.class),
                 row.getObject(3, UUID.class), row.getString(4), row.getLong(5), row.getInt(6)), merchant);
         for (var event : events) {
