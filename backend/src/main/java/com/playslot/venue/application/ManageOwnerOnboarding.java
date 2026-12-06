@@ -13,6 +13,7 @@ import com.playslot.catalog.application.port.in.VenueReviewCatalog;
 import com.playslot.booking.application.port.in.CourtInventoryGates;
 import com.playslot.booking.application.port.in.ActiveCourtClaims;
 import com.playslot.identity.application.port.in.GrantPartnerRole;
+import com.playslot.notification.application.port.in.QueueVenueDecisionEmail;
 import com.playslot.search.application.port.in.NearbyVenues;
 import com.playslot.venue.application.port.in.OwnerOnboarding;
 import com.playslot.venue.application.port.out.OnboardingStore;
@@ -36,10 +37,11 @@ class ManageOwnerOnboarding implements OwnerOnboarding {
     private final NearbyVenues nearbyVenues;
     private final ActiveCourtClaims claims;
     private final Clock clock;
+    private final QueueVenueDecisionEmail notifications;
 
     ManageOwnerOnboarding(OnboardingStore store, VenueReviewCatalog catalog, GrantPartnerRole roles,
                           CourtInventoryGates inventory, ObjectMapper json, NearbyVenues nearbyVenues,
-                          ActiveCourtClaims claims, Clock clock) {
+                          ActiveCourtClaims claims, Clock clock, QueueVenueDecisionEmail notifications) {
         this.nearbyVenues = nearbyVenues;
         this.store = store;
         this.catalog = catalog;
@@ -48,6 +50,7 @@ class ManageOwnerOnboarding implements OwnerOnboarding {
         this.json = json;
         this.claims = claims;
         this.clock = clock;
+        this.notifications = notifications;
     }
 
     @Override
@@ -134,6 +137,16 @@ class ManageOwnerOnboarding implements OwnerOnboarding {
     public Venue reviewVenue(UUID actor, UUID venueId) {
         requireReviewer(actor);
         return view(venue(venueId, false), "/api/v1/admin/venues/");
+    }
+
+    @Override
+    @PreAuthorize("@resourceAccess.isAdministrator(authentication) && @resourceAccess.isSelf(authentication, #actor)")
+    public ReviewHistory reviewHistory(UUID actor, UUID venueId, long before, int limit) {
+        requireReviewer(actor);
+        venue(venueId, false);
+        var entries = store.venueReviewHistory(venueId, before, limit + 1);
+        return entries.size() <= limit ? new ReviewHistory(entries, null)
+            : new ReviewHistory(List.copyOf(entries.subList(0, limit)), entries.get(limit - 1).id());
     }
 
     @Override
@@ -317,18 +330,31 @@ class ManageOwnerOnboarding implements OwnerOnboarding {
     @PreAuthorize("@resourceAccess.isAdministrator(authentication) && @resourceAccess.isSelf(authentication, #actor)")
     public Venue decide(UUID actor, UUID venueId, long version, Decision decision, String reason, String key) {
         requireReviewer(actor);
+        var courtIds = decision == Decision.SUSPEND ? catalog.courtIds(venueId) : List.<UUID>of();
+        if (decision == Decision.SUSPEND) inventory.lock(courtIds);
         var current = venue(venueId, true);
         if (store.membership(venueId, actor).isPresent()) {
             throw new Rejected(FORBIDDEN);
         }
         return once(actor, "venue:decide:" + venueId, key, new ReviewCommand(version, decision, reason), () -> {
             requireVersion(current, version);
-            if (!"IN_REVIEW".equals(current.approvalState())) {
+            String required = decision == Decision.SUSPEND ? "APPROVED" : "IN_REVIEW";
+            if (!required.equals(current.approvalState())) {
                 throw new Rejected(STATE_CONFLICT);
             }
-            String next = decision == Decision.APPROVE ? "APPROVED" : "CHANGES_REQUESTED";
+            if (decision == Decision.SUSPEND && !courtIds.equals(catalog.courtIds(venueId))) {
+                throw new Rejected(COURTS_CHANGED);
+            }
+            String next = switch (decision) {
+                case APPROVE -> "APPROVED";
+                case REJECT, REQUEST_CHANGES -> "CHANGES_REQUESTED";
+                case SUSPEND -> "SUSPENDED";
+            };
             var updated = catalog.transition(venueId, next, false);
-            store.audit(actor, null, venueId, "VENUE_" + next, reason);
+            String action = decision == Decision.REJECT ? "VENUE_REJECTED" : "VENUE_" + next;
+            long auditId = store.auditVenueDecision(actor, venueId, action, reason, current.approvalState(), next,
+                updated.version());
+            notifications.queue(auditId, venueId);
             return view(updated);
         });
     }

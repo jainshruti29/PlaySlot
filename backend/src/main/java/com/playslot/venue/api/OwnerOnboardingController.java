@@ -31,6 +31,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
@@ -157,6 +158,13 @@ class OwnerOnboardingController {
     @GetMapping("/admin/venues/{venueId}")
     ResponseEntity<Venue> reviewVenue(Authentication actor, @PathVariable UUID venueId) {
         return privateResponse(onboarding.reviewVenue(id(actor), venueId));
+    }
+
+    @GetMapping("/admin/venues/{venueId}/review-history")
+    ResponseEntity<OwnerOnboarding.ReviewHistory> reviewHistory(Authentication actor, @PathVariable UUID venueId,
+        @RequestParam(defaultValue = "9223372036854775807") @Min(1) long before,
+        @RequestParam(defaultValue = "20") @Min(1) @Max(100) int limit) {
+        return privateResponse(onboarding.reviewHistory(id(actor), venueId, before, limit));
     }
 
     @PostMapping(path = "/partner/venues/{venueId}/lifecycle", consumes = "application/json")

@@ -1,5 +1,6 @@
 package com.playslot.venue.application.port.in;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
@@ -17,6 +18,9 @@ public interface OwnerOnboarding {
                        Boolean indoor, List<String> sports) {}
     record PhotoLink(UUID mediaId, String url, String altText) {}
     record Summary(UUID venueId, String name, String publicationState, String approvalState) {}
+    record ReviewEntry(long id, UUID actorId, String action, String reasonCode, String previousState,
+                       String resultingState, Long resultingVersion, Instant recordedAt) {}
+    record ReviewHistory(List<ReviewEntry> items, Long nextBefore) {}
     record SportOption(UUID id, String name) {}
     record Options(List<SportOption> sports, List<String> amenities) {}
     record Edit(String name, Address address, Double latitude, Double longitude, List<String> amenities) {}
@@ -27,7 +31,7 @@ public interface OwnerOnboarding {
     record CourtDetails(String name, List<UUID> sportIds, String status, String resourceType, String surface,
                         Integer capacity, Boolean indoor) {}
     enum Lifecycle { SUBMIT, PUBLISH, WITHDRAW }
-    enum Decision { APPROVE, REQUEST_CHANGES }
+    enum Decision { APPROVE, REQUEST_CHANGES, REJECT, SUSPEND }
     enum ApplicationDecision { APPROVE, REJECT }
     enum Failure { FORBIDDEN, MISSING, STATE_CONFLICT, VERSION_CONFLICT, PARTNER_APPROVAL_REQUIRED,
         IDEMPOTENCY_MISMATCH, INVALID_AMENITY, INVALID_SPORT, COURTS_CHANGED,
@@ -50,6 +54,7 @@ public interface OwnerOnboarding {
     List<Summary> memberVenues(UUID actor);
     Options options(UUID actor);
     Venue reviewVenue(UUID actor, UUID venueId);
+    ReviewHistory reviewHistory(UUID actor, UUID venueId, long before, int limit);
     Venue lifecycle(UUID actor, UUID venueId, Lifecycle action, long version, String key);
     Venue decide(UUID actor, UUID venueId, long version, Decision decision, String reason, String key);
     Venue edit(UUID actor, UUID venueId, long version, Edit update, String key);

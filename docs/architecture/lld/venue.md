@@ -104,3 +104,28 @@ PS-035 introduces the venue, venue-sport, amenity, venue-amenity, media and memb
 - Test rejected and stale review decisions, idempotent retries, approve-and-publish, withdrawal, suspension, and resubmission. Verify that public projections omit private fields.
 - Race withdrawal or suspension against a new hold and new court creation. Verify that existing bookings remain operable and that delayed search updates cannot authorize a new hold.
 - Review the supported-country rules and media-upload policy before implementation.
+
+## Venue approval management (PS-084)
+
+Designated administrators open a venue from the Administration workspace,
+review its profile and current version, and record a decision with a
+reason code. The backend requires the administrator role and a
+`venue.onboarding_reviewers` grant. Venue members cannot decide their
+own venue's review, even if they have a reviewer grant.
+
+Approval leaves the venue private until its owner publishes it. Rejection
+returns it to `CHANGES_REQUESTED` for correction and resubmission.
+Suspension applies to approved venues and atomically withdraws a public
+listing. Existing bookings and inventory claims retain their state.
+Each decision records the actor, reason, previous and resulting approval
+states, resulting version and timestamp. Older history entries retain
+the fields available when they were recorded.
+
+The same transaction queues one email per current owner and decision.
+An idempotent replay returns the original decision response and creates
+no additional audit or email rows. The scheduler rechecks active owner
+membership and account state before sending, allows up to five SMTP
+attempts and leaves terminal failure records for inspection. A crash after
+SMTP accepts the email can cause a repeat delivery. Set
+`PLAYSLOT_VENUE_DECISION_EMAIL_ENABLED=false` to pause
+dispatch while keeping queued records.

@@ -732,7 +732,7 @@ paths:
     post:
       tags: ["Venues"]
       operationId: "decideVenue"
-      description: "Record an audited decision on the expected venue version."
+      description: "A designated administrator without a membership in the venue records a decision and reason code against the expected version. Suspension withdraws a published venue. Owner email delivery is queued in the same transaction."
       parameters:
         - $ref: "#/components/parameters/VenueId"
         - $ref: "#/components/parameters/IdempotencyKey"
@@ -765,6 +765,34 @@ paths:
           $ref: "#/components/responses/NotFound"
         "503":
           $ref: "#/components/responses/Unavailable"
+  "/admin/venues/{venueId}/review-history":
+    get:
+      tags: ["Venues"]
+      operationId: "getVenueReviewHistory"
+      description: "A designated administrator reads paginated submissions and review decisions in reverse audit order."
+      parameters:
+        - $ref: "#/components/parameters/VenueId"
+        - name: "before"
+          in: "query"
+          schema: { type: "integer", format: "int64", minimum: 1 }
+        - name: "limit"
+          in: "query"
+          schema: { type: "integer", minimum: 1, maximum: 100, default: 20 }
+      responses:
+        "200":
+          description: "Review history and the cursor for the next page."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/VenueReviewHistory"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/InvalidAccessToken"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   "/partner/venues/{venueId}/media/{mediaId}":
     get:
       tags: ["Venues"]
@@ -2765,12 +2793,32 @@ components:
       properties:
         action:
           type: "string"
-          enum: ["APPROVE", "REQUEST_CHANGES"]
+          enum: ["APPROVE", "REQUEST_CHANGES", "REJECT", "SUSPEND"]
         expectedVersion:
           $ref: "#/components/schemas/Venue/properties/version"
         reasonCode:
           type: "string"
           pattern: "^[A-Z][A-Z0-9_]{0,63}$"
+    VenueReviewHistory:
+      type: "object"
+      required: ["items", "nextBefore"]
+      properties:
+        nextBefore: { type: ["integer", "null"], format: "int64" }
+        items:
+          type: "array"
+          maxItems: 100
+          items:
+            type: "object"
+            required: ["id", "actorId", "action", "reasonCode", "previousState", "resultingState", "resultingVersion", "recordedAt"]
+            properties:
+              id: { type: "integer", format: "int64" }
+              actorId: { type: "string", format: "uuid" }
+              action: { type: "string" }
+              reasonCode: { type: ["string", "null"] }
+              previousState: { type: ["string", "null"] }
+              resultingState: { type: ["string", "null"] }
+              resultingVersion: { type: ["integer", "null"], format: "int64" }
+              recordedAt: { type: "string", format: "date-time" }
     VenueHourInterval:
       type: "object"
       required: ["startMinute", "endMinute"]

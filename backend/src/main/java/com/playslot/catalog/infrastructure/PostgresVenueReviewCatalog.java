@@ -80,9 +80,11 @@ class PostgresVenueReviewCatalog implements VenueReviewCatalog {
     public Venue transition(UUID id, String state, boolean submitted) {
         jdbc.update("""
             UPDATE catalog.venues SET approval_state = ?, version = version + 1,
+                publication_state = CASE WHEN ? = 'SUSPENDED' AND publication_state = 'PUBLISHED'
+                    THEN 'WITHDRAWN' ELSE publication_state END,
                 submitted_version = CASE WHEN ? THEN version + 1 ELSE submitted_version END,
                 updated_at = greatest(updated_at, now()) WHERE id = ?
-            """, state, submitted, id);
+            """, state, state, submitted, id);
         return find(id, false).orElseThrow();
     }
 

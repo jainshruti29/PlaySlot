@@ -66,6 +66,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
     "server.address=127.0.0.1",
     "playslot.booking.expiry.enabled=false",
+    "playslot.mail.venue-decision-scheduling-enabled=false",
     "playslot.payment.razorpay.enabled=true",
     "playslot.payment.razorpay.key-id=rzp_test_fixture",
     "playslot.payment.razorpay.key-secret=fixture-only",
@@ -106,6 +107,9 @@ class PaymentSchemaIT {
     @Autowired private PaymentReconciliationAlerts reconciliationAlerts;
     @Autowired private MeterRegistry metrics;
     @Autowired private AccessTokens accessTokens;
+    @Autowired private com.playslot.notification.application.port.in.DispatchVenueDecisionEmails venueDecisionEmails;
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
+    private org.springframework.mail.javamail.JavaMailSender mail;
 
     @TestConfiguration(proxyBeanMethods = false)
     static class FakeProviderConfiguration {
@@ -164,6 +168,91 @@ class PaymentSchemaIT {
     }
 
     @LocalServerPort private int port;
+
+    @Test
+    void venueReviewAuditsDecisionsAndQueuesRetryableOwnerEmail() throws Exception {
+        var fixture = checkoutOrder(false);
+        var second = checkoutOrder(false);
+        UUID approvedVenue = venueForBooking(fixture.booking());
+        UUID rejectedVenue = venueForBooking(second.booking());
+        UUID owner = bookingCustomer(fixture.booking());
+        UUID reviewer = bookingCustomer(second.booking());
+        jdbc.update("""
+            INSERT INTO venue.venue_memberships (venue_id, user_id, venue_role, created_at, updated_at)
+            VALUES (?, ?, 'OWNER', now(), now()), (?, ?, 'OWNER', now(), now())
+            """, approvedVenue, owner, rejectedVenue, owner);
+        jdbc.update("INSERT INTO venue.onboarding_reviewers (user_id) VALUES (?), (?)", reviewer, owner);
+        jdbc.update("""
+            UPDATE catalog.venues SET approval_state = 'IN_REVIEW', publication_state = 'DRAFT', submitted_version = version
+            WHERE id IN (?, ?)
+            """, approvedVenue, rejectedVenue);
+        String reviewerToken = sessionToken(reviewer, "ADMIN");
+        String ownerToken = sessionToken(owner, "ADMIN");
+        String path = "/api/v1/admin/venues/" + approvedVenue;
+        try (var client = HttpClient.newHttpClient()) {
+            assertThat(reviewDecision(client, path, ownerToken, "self", "APPROVE", 0, "VERIFIED").statusCode())
+                .isEqualTo(403);
+            assertThat(reviewDecision(client, path, reviewerToken, "approval", "APPROVE", 0, "VERIFIED").statusCode())
+                .isEqualTo(200);
+            assertThat(reviewDecision(client, path, reviewerToken, "approval", "APPROVE", 0, "VERIFIED").statusCode())
+                .isEqualTo(200);
+            assertThat(reviewDecision(client, path, reviewerToken, "stale", "SUSPEND", 0, "SAFETY_REVIEW")
+                .statusCode()).isEqualTo(409);
+            jdbc.update("UPDATE catalog.venues SET publication_state = 'PUBLISHED' WHERE id = ?", approvedVenue);
+            var suspended = reviewDecision(client, path, reviewerToken, "suspension", "SUSPEND", 1, "SAFETY_REVIEW");
+            assertThat(suspended.statusCode()).isEqualTo(200);
+            assertThat(JsonPath.<String>read(suspended.body(), "$.publicationState")).isEqualTo("WITHDRAWN");
+            assertThat(JsonPath.<String>read(suspended.body(), "$.approvalState")).isEqualTo("SUSPENDED");
+            assertThat(bookingState(fixture.booking())).isEqualTo("PENDING_PAYMENT");
+            var rejection = reviewDecision(client, "/api/v1/admin/venues/" + rejectedVenue, reviewerToken,
+                "rejection", "REJECT", 0, "MISSING_DOCUMENTS");
+            assertThat(rejection.statusCode()).isEqualTo(200);
+            assertThat(JsonPath.<String>read(rejection.body(), "$.approvalState")).isEqualTo("CHANGES_REQUESTED");
+
+            var history = readPayment(client, path + "/review-history?limit=1", reviewerToken);
+            assertThat(history.statusCode()).isEqualTo(200);
+            assertThat(JsonPath.<String>read(history.body(), "$.items[0].reasonCode")).isEqualTo("SAFETY_REVIEW");
+            assertThat(JsonPath.<String>read(history.body(), "$.items[0].actorId")).isEqualTo(reviewer.toString());
+            assertThat(JsonPath.<String>read(history.body(), "$.items[0].previousState")).isEqualTo("APPROVED");
+            Number before = JsonPath.read(history.body(), "$.nextBefore");
+            assertThat(JsonPath.<List<String>>read(readPayment(client, path + "/review-history?before=" + before,
+                reviewerToken).body(), "$.items[*].action")).containsExactly("VENUE_APPROVED");
+        }
+        assertThat(jdbc.queryForList("""
+            SELECT status FROM notification.venue_decision_email WHERE recipient_id = ? ORDER BY decision_id
+            """, String.class, owner)).containsExactly("PENDING", "PENDING", "PENDING");
+        org.mockito.Mockito.doThrow(new org.springframework.mail.MailSendException("fixture"))
+            .doNothing().when(mail).send(org.mockito.ArgumentMatchers.any(org.springframework.mail.SimpleMailMessage.class));
+        venueDecisionEmails.dispatchOne();
+        assertThat(jdbc.queryForObject("""
+            SELECT attempts FROM notification.venue_decision_email WHERE recipient_id = ? ORDER BY decision_id LIMIT 1
+            """, Integer.class, owner)).isEqualTo(1);
+        jdbc.update("""
+            UPDATE notification.venue_decision_email SET next_attempt_at = clock_timestamp() - interval '1 minute'
+            WHERE recipient_id = ? AND attempts = 1
+            """, owner);
+        for (int attempt = 0; attempt < 4; attempt++) venueDecisionEmails.dispatchOne();
+        assertThat(jdbc.queryForList("""
+            SELECT status FROM notification.venue_decision_email WHERE recipient_id = ? ORDER BY decision_id
+            """, String.class, owner)).containsExactly("SENT", "SENT", "SENT");
+        var messages = org.mockito.ArgumentCaptor.forClass(org.springframework.mail.SimpleMailMessage.class);
+        org.mockito.Mockito.verify(mail, org.mockito.Mockito.times(4)).send(messages.capture());
+        assertThat(messages.getAllValues()).allSatisfy(message ->
+            assertThat(message.getTo()).containsExactly(owner + "@example.test"));
+        assertThat(messages.getAllValues()).extracting(org.springframework.mail.SimpleMailMessage::getText)
+            .anySatisfy(text -> assertThat(text).contains("VENUE_SUSPENDED", "SAFETY_REVIEW"));
+    }
+
+    private HttpResponse<String> reviewDecision(HttpClient client, String path, String token, String key,
+                                                String action, long version, String reason) throws Exception {
+        var body = """
+            {"action":"%s","expectedVersion":%d,"reasonCode":"%s"}
+            """.formatted(action, version, reason);
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path + "/decisions"))
+            .header("Authorization", "Bearer " + token).header("Content-Type", "application/json")
+            .header("Idempotency-Key", key).POST(HttpRequest.BodyPublishers.ofString(body)).build();
+        return client.send(request, HttpResponse.BodyHandlers.ofString());
+    }
 
     @Test
     void adminDashboardCountsRecordsPagesDetailsAndAuditsOnlyAuthorizedReads() throws Exception {

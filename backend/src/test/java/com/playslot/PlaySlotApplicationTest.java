@@ -22,10 +22,14 @@ import static org.mockito.Mockito.when;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
     "server.address=127.0.0.1",
     "playslot.booking.expiry.enabled=false",
+    "playslot.mail.venue-decision-scheduling-enabled=false",
     "playslot.location.provider=mock",
     "spring.autoconfigure.exclude=org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration"
 })
 class PlaySlotApplicationTest {
+
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
+    private com.playslot.notification.application.port.in.QueueVenueDecisionEmail venueDecisionEmails;
 
     @org.springframework.test.context.bean.override.mockito.MockitoBean
     private com.playslot.booking.application.port.in.ActiveCourtClaims activeCourtClaims;

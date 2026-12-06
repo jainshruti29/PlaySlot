@@ -113,6 +113,20 @@ export interface OwnerCalendar {
   }[];
 }
 
+export interface VenueReviewHistory {
+  items: {
+    id: number;
+    actorId: string;
+    action: string;
+    reasonCode: string | null;
+    previousState: string | null;
+    resultingState: string | null;
+    resultingVersion: number | null;
+    recordedAt: string;
+  }[];
+  nextBefore: number | null;
+}
+
 function object<T>(value: unknown): T {
   if (!value || typeof value !== 'object' || Array.isArray(value))
     throw new Error('Expected an object.');
@@ -187,6 +201,19 @@ export const venueApi = {
     get('/partner/onboarding', object<{ status: string }>, signal),
   apply: () => write('/partner/onboarding', 'POST', undefined, object<{ status: string }>),
   venue: (id: string, signal?: AbortSignal) => get(partner(id), object<Venue>, signal),
+  adminVenue: (id: string, signal?: AbortSignal) =>
+    get('/admin/venues/' + id, object<Venue>, signal),
+  venueDecision: (id: string, body: unknown) =>
+    command('/admin/venues/' + id + '/decisions', 'POST', body, object<Venue>),
+  reviewHistory: (id: string, before: number | undefined, signal: AbortSignal) =>
+    session.authorized((token) =>
+      apiClient.request('/admin/venues/' + id + '/review-history', {
+        headers: { Authorization: `Bearer ${token}` },
+        query: { before },
+        signal,
+        decode: object<VenueReviewHistory>,
+      }),
+    ),
   dashboard: (id: string, signal?: AbortSignal) =>
     get(partner(id) + '/dashboard', object<OwnerDashboard>, signal),
   calendar: (id: string, date: string, days: number, signal?: AbortSignal) =>

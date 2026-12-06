@@ -1,9 +1,11 @@
 package com.playslot.venue.infrastructure.persistence;
 
-import java.util.Optional;
+import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
+import com.playslot.venue.application.port.in.OwnerOnboarding.ReviewEntry;
 import com.playslot.venue.application.port.out.OnboardingStore;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -82,6 +84,30 @@ class PostgresOnboardingStore implements OnboardingStore {
             INSERT INTO venue.onboarding_audit (actor_id, applicant_id, venue_id, action, reason_code, recorded_at)
             VALUES (?, ?, ?, ?, ?, now())
             """, actor, applicant, venue, action, reason);
+    }
+
+    @Override
+    public long auditVenueDecision(UUID actor, UUID venue, String action, String reason, String previousState,
+                                   String resultingState, long resultingVersion) {
+        return jdbc.queryForObject("""
+            INSERT INTO venue.onboarding_audit (actor_id, venue_id, action, reason_code, recorded_at,
+                previous_approval_state, resulting_approval_state, resulting_version)
+            VALUES (?, ?, ?, ?, clock_timestamp(), ?, ?, ?) RETURNING id
+            """, Long.class, actor, venue, action, reason, previousState, resultingState, resultingVersion);
+    }
+
+    @Override
+    public List<ReviewEntry> venueReviewHistory(UUID venue, long before, int limit) {
+        return jdbc.query("""
+            SELECT id, actor_id, action, reason_code, previous_approval_state, resulting_approval_state,
+                resulting_version, recorded_at
+            FROM venue.onboarding_audit WHERE venue_id = ? AND id < ?
+                AND action IN ('VENUE_SUBMITTED', 'VENUE_APPROVED', 'VENUE_CHANGES_REQUESTED',
+                    'VENUE_REJECTED', 'VENUE_SUSPENDED')
+            ORDER BY id DESC LIMIT ?
+            """, (row, index) -> new ReviewEntry(row.getLong(1), row.getObject(2, UUID.class), row.getString(3),
+                row.getString(4), row.getString(5), row.getString(6), row.getObject(7, Long.class),
+                row.getObject(8, OffsetDateTime.class).toInstant()), venue, before, limit);
     }
 
     @Override

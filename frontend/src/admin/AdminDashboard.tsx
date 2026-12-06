@@ -16,6 +16,7 @@ import {
 } from '@mui/material';
 import { ApiError } from '../api/client';
 import { useSession } from '../auth/session';
+import VenueReviewPanel from './VenueReviewPanel';
 import { adminDashboardApi, type AdminSection, type AdminSummary } from './adminDashboardApi';
 
 const number = new Intl.NumberFormat('en-IN');
@@ -116,6 +117,7 @@ function SummaryCards({ summary }: { summary: AdminSummary }) {
 }
 
 function Dashboard({ actor }: { actor: string }) {
+  const [reviewVenueId, setReviewVenueId] = useState<string>();
   const [selection, setSelection] = useState<{ section: AdminSection; page: number }>({
     section: 'venues',
     page: 0,
@@ -174,12 +176,23 @@ function Dashboard({ actor }: { actor: string }) {
                 key={item.id}
                 aria-pressed={section === item.id}
                 variant={section === item.id ? 'contained' : 'text'}
-                onClick={() => setSelection({ section: item.id, page: 0 })}
+                onClick={() => {
+                  setReviewVenueId(undefined);
+                  setSelection({ section: item.id, page: 0 });
+                }}
               >
                 {item.title}
               </Button>
             ))}
           </Stack>
+          {section === 'venues' && reviewVenueId && (
+            <VenueReviewPanel
+              key={reviewVenueId}
+              actor={actor}
+              venueId={reviewVenueId}
+              close={() => setReviewVenueId(undefined)}
+            />
+          )}
           <Paper
             component="section"
             variant="outlined"
@@ -211,6 +224,7 @@ function Dashboard({ actor }: { actor: string }) {
                             <TableCell key={heading}>{heading}</TableCell>
                           ))}
                           <TableCell>Recorded at</TableCell>
+                          {section === 'venues' && <TableCell>Review</TableCell>}
                           {section === 'bookings' && (
                             <TableCell align="right">Value (INR paise)</TableCell>
                           )}
@@ -229,6 +243,18 @@ function Dashboard({ actor }: { actor: string }) {
                               {section === 'bookings' ? entry.context : formatCode(entry.context)}
                             </TableCell>
                             <TableCell>{timestamp.format(new Date(entry.occurredAt))}</TableCell>
+                            {section === 'venues' && (
+                              <TableCell>
+                                {entry.recordId && (
+                                  <Button
+                                    aria-label={`Review ${entry.label}`}
+                                    onClick={() => setReviewVenueId(entry.recordId ?? undefined)}
+                                  >
+                                    Review
+                                  </Button>
+                                )}
+                              </TableCell>
+                            )}
                             {section === 'bookings' && (
                               <TableCell align="right">
                                 {number.format(entry.amountPaise ?? 0)}

@@ -91,6 +91,7 @@ playslot:
     bucket: "${PLAYSLOT_MEDIA_BUCKET:}"
   mail:
     from: "${PLAYSLOT_MAIL_FROM:no-reply@playslot.local}"
+    venue-decision-scheduling-enabled: "${PLAYSLOT_VENUE_DECISION_EMAIL_ENABLED:true}"
   auth:
     issuer: "${PLAYSLOT_JWT_ISSUER:https://playslot.local}"
     audience: "${PLAYSLOT_JWT_AUDIENCE:playslot-api}"
