@@ -31,6 +31,9 @@ import static org.mockito.Mockito.when;
 class PlaySlotApplicationTest {
 
     @org.springframework.test.context.bean.override.mockito.MockitoBean
+    private com.playslot.administration.application.port.out.SupportCaseStore supportCaseStore;
+
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
     private com.playslot.notification.application.port.out.CustomerNotificationWork customerNotificationWork;
 
     @org.springframework.test.context.bean.override.mockito.MockitoBean

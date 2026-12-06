@@ -177,6 +177,77 @@ class PaymentSchemaIT {
     @LocalServerPort private int port;
 
     @Test
+    void supportCasesEnforceOwnershipAndAuditAdministratorActions() throws Exception {
+        var own = checkoutOrder(false);
+        var other = checkoutOrder(false);
+        UUID owner = bookingCustomer(own.booking());
+        UUID outsider = bookingCustomer(other.booking());
+        UUID payment = jdbc.queryForObject("SELECT id FROM payment.payment_orders WHERE booking_id = ?",
+            UUID.class, own.booking());
+        UUID otherPayment = jdbc.queryForObject("SELECT id FROM payment.payment_orders WHERE booking_id = ?",
+            UUID.class, other.booking());
+        String customerToken = sessionToken(owner, "CUSTOMER");
+        String outsiderToken = sessionToken(outsider, "CUSTOMER");
+        String base = "/api/v1/me/support-cases";
+        String admin = "/api/v1/admin/support-cases";
+        String input = """
+            {"bookingId":"%s","paymentId":"%s","category":"PAYMENT","subject":"Refund question","description":"Please check the payment."}
+            """.formatted(own.booking(), payment);
+        try (var client = HttpClient.newHttpClient()) {
+            assertThat(supportWrite(client, "POST", base, outsiderToken, "foreign", input).statusCode()).isEqualTo(404);
+            assertThat(supportWrite(client, "POST", base, customerToken, "mismatch",
+                input.replace(payment.toString(), otherPayment.toString())).statusCode()).isEqualTo(404);
+            var created = supportWrite(client, "POST", base, customerToken, "ticket-088", input);
+            assertThat(created.statusCode()).isEqualTo(201);
+            String id = JsonPath.read(created.body(), "$.id");
+            var replay = supportWrite(client, "POST", base, customerToken, "ticket-088", input);
+            assertThat(JsonPath.<String>read(replay.body(), "$.id")).isEqualTo(id);
+            assertThat(supportWrite(client, "POST", base, customerToken, "ticket-088",
+                input.replace("Refund question", "Changed request")).statusCode()).isEqualTo(409);
+            assertThat(readPayment(client, base + "/" + id, outsiderToken).statusCode()).isEqualTo(404);
+            assertThat(readPayment(client, base + "/" + id + "/history", outsiderToken).statusCode()).isEqualTo(404);
+            assertThat(supportWrite(client, "POST", base + "/" + id + "/comments", outsiderToken, "foreign-comment",
+                "{\"message\":\"hidden\"}").statusCode()).isEqualTo(404);
+            assertThat(JsonPath.<List<String>>read(readPayment(client, base, outsiderToken).body(), "$.items[*].id"))
+                .isEmpty();
+            assertThat(readPayment(client, admin, customerToken).statusCode()).isEqualTo(403);
+            String adminToken = sessionToken(outsider, "ADMIN");
+            String status = admin + "/" + id + "/status";
+            assertThat(supportWrite(client, "PATCH", status, adminToken, null,
+                "{\"status\":\"CLOSED\",\"expectedVersion\":0}").statusCode()).isEqualTo(409);
+            assertThat(supportWrite(client, "PATCH", status, adminToken, null,
+                "{\"status\":\"IN_PROGRESS\",\"expectedVersion\":0}").statusCode()).isEqualTo(200);
+            assertThat(supportWrite(client, "PATCH", status, adminToken, null,
+                "{\"status\":\"RESOLVED\",\"expectedVersion\":0}").statusCode()).isEqualTo(409);
+            for (int index = 0; index < 2; index++) {
+                assertThat(supportWrite(client, "POST", admin + "/" + id + "/comments", adminToken, "reply",
+                    "{\"message\":\"Reviewing your payment.\"}").statusCode()).isEqualTo(204);
+            }
+            assertThat(supportWrite(client, "POST", base + "/" + id + "/comments", customerToken, "customer-reply",
+                "{\"message\":\"Thank you.\"}").statusCode()).isEqualTo(204);
+            assertThat(JsonPath.<Boolean>read(readPayment(client, admin + "/" + id + "/history?size=1", adminToken)
+                .body(), "$.hasNext")).isTrue();
+            String audit = readPayment(client, admin + "/" + id + "/history", adminToken).body();
+            assertThat(JsonPath.<List<String>>read(audit, "$.items[*].eventType"))
+                .containsExactly("COMMENT_ADDED", "COMMENT_ADDED", "STATUS_CHANGED", "CREATED");
+            assertThat(JsonPath.<String>read(audit, "$.items[1].actorId")).isEqualTo(outsider.toString());
+            String timeline = readPayment(client, base + "/" + id + "/history", customerToken).body();
+            assertThat(timeline).contains("Reviewing your payment.").doesNotContain(outsider.toString());
+            assertThat(JsonPath.<String>read(readPayment(client, base + "/" + id, customerToken).body(), "$.status"))
+                .isEqualTo("IN_PROGRESS");
+        }
+    }
+
+    private HttpResponse<String> supportWrite(HttpClient client, String method, String path, String token,
+                                               String key, String body) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
+            .timeout(Duration.ofSeconds(30)).header("Authorization", "Bearer " + token)
+            .header("Content-Type", "application/json").method(method, HttpRequest.BodyPublishers.ofString(body));
+        if (key != null) request.header("Idempotency-Key", key);
+        return client.send(request.build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    @Test
     void providerFailureCannotRollBackBookingAndConcurrentWorkersRespectTheLease() throws Exception {
         postponeOtherNotifications();
         var order = checkoutOrder(false);

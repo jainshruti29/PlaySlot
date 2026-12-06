@@ -589,3 +589,31 @@ exceptions per page. Pages use deterministic newest-first ordering.
 Concurrent inserts can move records between offset pages. Responses use
 `Cache-Control: no-store` and exclude customer contacts, provider
 identifiers and raw payment payloads.
+
+## Support and dispute cases (PS-088)
+
+Customers can open and track cases for bookings they own. Payment cases must
+reference a local payment order belonging to the same booking. PostgreSQL
+enforces that relationship. A missing or out-of-scope reference returns 404.
+The case records a support request. Payment and refund state changes retain
+their existing authorization and processing workflows.
+
+| Method and route | Input and result |
+| --- | --- |
+| `POST /api/v1/me/support-cases` | `bookingId`, `category` (`BOOKING` or `PAYMENT`), `subject`, `description`, and `paymentId` for payment cases. Returns 201 with a case and Location header. |
+| `GET /api/v1/me/support-cases` or `GET /api/v1/admin/support-cases` | Paginated cases. |
+| `GET {case-list-route}/{caseId}` | Case detail with status, version, references and UTC timestamps. |
+| `GET {case-list-route}/{caseId}/history` | Paginated comments and changes, newest first. The customer view identifies actors by role. |
+| `POST {case-list-route}/{caseId}/comments` | `message`, with 204 on success. Both roles see replies on that case. |
+| `PATCH /api/v1/admin/support-cases/{caseId}/status` | `status` and `expectedVersion`. Returns the updated case. |
+
+Lists accept zero-based `page` and `size` from 1 to 100 and return
+`items` and `hasNext`. Creation and comments require `Idempotency-Key`.
+Reusing a key with a different request returns 409. Responses use
+`Cache-Control: no-store`.
+
+Administrators can move an open case to in progress or resolved, move an
+in-progress case to resolved, and reopen or close a resolved case. Closed
+cases preserve history and reject new comments. Updates use row locks and
+status versions. Creation, comments, and status changes retain their actor
+and timestamp in the same transaction.

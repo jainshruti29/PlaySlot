@@ -108,6 +108,10 @@ class SecurityConfiguration {
                 .requestMatchers(HttpMethod.GET, "/api/v1/bookings", "/api/v1/bookings/{bookingId}").hasRole("CUSTOMER")
                 .requestMatchers(HttpMethod.GET, "/api/v1/me/payments", "/api/v1/bookings/{bookingId}/receipt")
                     .hasRole("CUSTOMER")
+                .requestMatchers(HttpMethod.GET, "/api/v1/me/support-cases", "/api/v1/me/support-cases/**")
+                    .hasRole("CUSTOMER")
+                .requestMatchers(HttpMethod.POST, "/api/v1/me/support-cases", "/api/v1/me/support-cases/{caseId}/comments")
+                    .hasRole("CUSTOMER")
                 .requestMatchers(HttpMethod.GET, "/api/v1/bookings/{bookingId}/payment-orders/{paymentId}").hasRole("CUSTOMER")
                 .requestMatchers(HttpMethod.POST, "/api/v1/booking-quotes", "/api/v1/bookings",
                     "/api/v1/bookings/{bookingId}/payment-orders").hasRole("CUSTOMER")
