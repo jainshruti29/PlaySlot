@@ -567,3 +567,25 @@ Notifications owns intents, delivery attempts, and retry state. Derive the stabl
 ## Decisions to confirm
 
 Confirm hold and cancellation policies, the late-capture cutoff when verified work is queued, supported sport and operating-hours edits, local-clock ambiguity rules, token and idempotency retention, search stale-data policy, provider reconciliation capabilities, and notification channels. Validate concurrency and contracts against a real PostgreSQL instance and provider fixtures before marking implementation ready.
+
+## Administrator dashboard (PS-083)
+
+The Administration workspace shows platform-wide account, venue and booking
+counts, payment exceptions, and the operational backlog. Access requires
+an active platform administrator session. Each successful summary or page
+read commits an access record in `administration.dashboard_access` with
+the actor ID, section, page and UTC timestamp. Authentication and validation
+failures leave the access table unchanged.
+
+Summary counts are evaluated against one PostgreSQL snapshot. Payment
+exceptions distinguish open findings from capture review records. Capture
+review records are retained because that source has no resolution state.
+Operational backlog counts cover expired holds awaiting release, received
+capture-related webhooks and unresolved refunds. These counts describe
+work in the database at the snapshot time.
+
+The detail endpoints return up to 100 recent venues, bookings, or payment
+exceptions per page. Pages use deterministic newest-first ordering.
+Concurrent inserts can move records between offset pages. Responses use
+`Cache-Control: no-store` and exclude customer contacts, provider
+identifiers and raw payment payloads.

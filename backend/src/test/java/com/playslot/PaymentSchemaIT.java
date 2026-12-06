@@ -166,6 +166,80 @@ class PaymentSchemaIT {
     @LocalServerPort private int port;
 
     @Test
+    void adminDashboardCountsRecordsPagesDetailsAndAuditsOnlyAuthorizedReads() throws Exception {
+        var fixture = checkoutOrder(true);
+        var other = checkoutOrder(false);
+        UUID administrator = bookingCustomer(fixture.booking());
+        UUID customer = bookingCustomer(other.booking());
+        String adminToken = sessionToken(administrator, "ADMIN");
+        String customerToken = sessionToken(customer, "CUSTOMER");
+        String path = "/api/v1/admin/dashboard";
+        UUID account = jdbc.queryForObject("""
+            SELECT provider_account_id FROM payment.payment_orders WHERE booking_id = ?
+            """, UUID.class, fixture.booking());
+        jdbc.update("""
+            INSERT INTO payment.reconciliation_checks
+                (subject_type, subject_id, provider_account_id, next_check_at, claim_token, finding, opened_at)
+            VALUES ('ORDER', ?, ?, now(), ?, 'ORDER_REFERENCE_MISSING', now())
+            """, UUID.randomUUID(), account, UUID.randomUUID());
+
+        try (var client = HttpClient.newHttpClient()) {
+            captureEvent(client, other, "evt_adminDashboard083", "pay_adminDashboard083", 1400);
+            captureWorker.processDue();
+            assertThat(reconciliation("evt_adminDashboard083")).isEqualTo("AMOUNT_MISMATCH");
+            assertThat(readPayment(client, path, null).statusCode()).isEqualTo(401);
+            assertThat(readPayment(client, path, customerToken).statusCode()).isEqualTo(403);
+            assertThat(readPayment(client, path + "/bookings", customerToken).statusCode()).isEqualTo(403);
+            assertThat(readPayment(client, path + "/venues?size=101", adminToken).statusCode()).isEqualTo(400);
+            var response = readPayment(client, path, adminToken);
+            assertThat(response.statusCode()).isEqualTo(200);
+            assertThat(response.headers().firstValue("Cache-Control")).contains("no-store");
+            assertCount(response.body(), "users", "SELECT count(*) FROM identity.users");
+            assertCount(response.body(), "activeUsers", "SELECT count(*) FROM identity.users WHERE status = 'ACTIVE'");
+            assertCount(response.body(), "venues", "SELECT count(*) FROM catalog.venues");
+            assertCount(response.body(), "publishedVenues",
+                "SELECT count(*) FROM catalog.venues WHERE publication_state = 'PUBLISHED'");
+            assertCount(response.body(), "bookings", "SELECT count(*) FROM booking.bookings");
+            assertCount(response.body(), "pendingBookings",
+                "SELECT count(*) FROM booking.bookings WHERE status = 'PENDING_PAYMENT'");
+            assertCount(response.body(), "openPaymentFindings", """
+                SELECT count(*) FROM payment.reconciliation_checks WHERE finding IS NOT NULL AND resolved_at IS NULL
+                """);
+            assertCount(response.body(), "captureReviewCases", "SELECT count(*) FROM payment.capture_reconciliation");
+            assertThat(JsonPath.<Integer>read(response.body(), "$.expiredHoldsAwaitingRelease")).isPositive();
+
+            var first = readPayment(client, path + "/venues?size=1", adminToken);
+            var second = readPayment(client, path + "/venues?size=1&page=1", adminToken);
+            assertThat(first.statusCode()).isEqualTo(200);
+            assertThat(second.statusCode()).isEqualTo(200);
+            assertThat(JsonPath.<Boolean>read(first.body(), "$.hasNext")).isTrue();
+            assertThat(JsonPath.<List<String>>read(first.body(), "$.items[*].recordId")).hasSize(1)
+                .doesNotContainAnyElementsOf(JsonPath.<List<String>>read(second.body(), "$.items[*].recordId"));
+            var bookings = readPayment(client, path + "/bookings?size=100", adminToken);
+            assertThat(bookings.statusCode()).isEqualTo(200);
+            assertThat(JsonPath.<List<String>>read(bookings.body(), "$.items[*].recordId"))
+                .contains(fixture.booking().toString(), other.booking().toString());
+            var exceptions = readPayment(client, path + "/payment-exceptions?size=100", adminToken);
+            assertThat(exceptions.statusCode()).isEqualTo(200);
+            assertThat(JsonPath.<List<String>>read(exceptions.body(), "$.items[*].status"))
+                .contains("ORDER_REFERENCE_MISSING", "AMOUNT_MISMATCH");
+            assertThat(exceptions.body()).doesNotContain("pay_adminDashboard083", "evt_adminDashboard083");
+        }
+        assertThat(jdbc.queryForList("""
+            SELECT section || ':' || coalesce(page::text, '-') FROM administration.dashboard_access
+            WHERE actor_user_id = ? ORDER BY id
+            """, String.class, administrator))
+            .containsExactly("SUMMARY:-", "VENUES:0", "VENUES:1", "BOOKINGS:0", "PAYMENT_EXCEPTIONS:0");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM administration.dashboard_access WHERE actor_user_id = ?",
+            Integer.class, customer)).isZero();
+    }
+
+    private void assertCount(String body, String field, String query) {
+        assertThat(JsonPath.<Number>read(body, "$." + field).longValue())
+            .isEqualTo(jdbc.queryForObject(query, Long.class));
+    }
+
+    @Test
     void ownerDashboardScopesEveryMetricToTheOwnedVenue() throws Exception {
         var owned = checkoutOrder(false);
         var foreign = checkoutOrder(false);

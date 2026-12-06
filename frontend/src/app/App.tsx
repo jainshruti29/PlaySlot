@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import ArrowForwardRounded from '@mui/icons-material/ArrowForwardRounded';
+import AdminPanelSettingsOutlined from '@mui/icons-material/AdminPanelSettingsOutlined';
 import CalendarMonthOutlined from '@mui/icons-material/CalendarMonthOutlined';
 import ChevronRightRounded from '@mui/icons-material/ChevronRightRounded';
 import GridViewRounded from '@mui/icons-material/GridViewRounded';
@@ -24,6 +25,7 @@ import DiscoveryPage from '../discovery/DiscoveryPage';
 import { BookingDetailsPage, BookingHistoryPage, CheckoutPage } from '../booking/BookingPages';
 
 const VenueDashboard = lazy(() => import('../venue/VenueDashboard'));
+const AdminDashboard = lazy(() => import('../admin/AdminDashboard'));
 const VenueDetailsPage = lazy(() => import('../discovery/VenueDetailsPage'));
 
 function DiscoveryLayout() {
@@ -67,8 +69,14 @@ const navigation = [
   { path: '/workspace', label: 'Overview', icon: GridViewRounded },
   ...sections,
 ];
+const adminNavigation = {
+  path: '/admin',
+  label: 'Administration',
+  icon: AdminPanelSettingsOutlined,
+};
 
 const accountPages = new Map([
+  ['/admin', adminNavigation.label],
   ['/checkout', 'Checkout'],
   ['/account', 'Account'],
   ['/login', 'Sign in'],
@@ -114,6 +122,10 @@ function Account() {
 }
 
 function WorkspaceNavigation({ onNavigate }: { onNavigate?: () => void }) {
+  const { profile } = useSession();
+  const links = profile?.platformRoles.includes('ADMIN')
+    ? [...navigation, adminNavigation]
+    : navigation;
   return (
     <>
       <Link className="brand" to="/" onClick={onNavigate}>
@@ -125,7 +137,7 @@ function WorkspaceNavigation({ onNavigate }: { onNavigate?: () => void }) {
       <nav className="workspace-nav" aria-label="Workspace">
         <p className="nav-label">Workspace</p>
         <List disablePadding className="nav-list">
-          {navigation.map(({ path, label, icon: Icon }) => (
+          {links.map(({ path, label, icon: Icon }) => (
             <ListItem disablePadding key={path}>
               <ListItemButton
                 component={NavLink}
@@ -303,6 +315,14 @@ export default function App() {
             <Route element={<RequireSession />}>
               <Route path="/workspace" element={<Overview />} />
               <Route path="/account" element={<Account />} />
+              <Route
+                path="/admin"
+                element={
+                  <Suspense fallback={<p role="status">Loading administration…</p>}>
+                    <AdminDashboard />
+                  </Suspense>
+                }
+              />
               <Route path="/checkout" element={<CheckoutPage />} />
               <Route path="/bookings/:bookingId" element={<BookingDetailsPage />} />
               {sections.map((section) => (

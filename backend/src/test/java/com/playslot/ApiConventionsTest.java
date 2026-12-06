@@ -65,6 +65,9 @@ class ApiConventionsTest {
     private com.playslot.booking.application.port.out.OwnerDashboardStore ownerDashboardStore;
 
     @org.springframework.test.context.bean.override.mockito.MockitoBean
+    private com.playslot.administration.application.port.out.AdminDashboardStore adminDashboardStore;
+
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
     private com.playslot.payment.application.port.out.PaymentHistoryStore paymentHistoryStore;
 
     @org.springframework.test.context.bean.override.mockito.MockitoBean

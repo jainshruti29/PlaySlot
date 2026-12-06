@@ -17,7 +17,61 @@ tags:
   - name: "Bookings"
   - name: "Payments"
   - name: "Notifications"
+  - name: "Operations"
 paths:
+  "/admin/dashboard":
+    get:
+      tags: ["Operations"]
+      operationId: "getAdminDashboardSummary"
+      description: "Platform administrators receive current database counts and operational queue depths. Successful reads generate an access audit entry."
+      responses:
+        "200":
+          description: "Administrator dashboard snapshot."
+          headers:
+            Cache-Control:
+              schema: { const: "no-store" }
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/AdminDashboardSummary"
+        "401":
+          $ref: "#/components/responses/InvalidAccessToken"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  "/admin/dashboard/{section}":
+    get:
+      tags: ["Operations"]
+      operationId: "pageAdminDashboardRecords"
+      description: "Read one page of recent records. Successful reads generate an access audit entry."
+      parameters:
+        - name: "section"
+          in: "path"
+          required: true
+          schema: { enum: ["venues", "bookings", "payment-exceptions"] }
+        - name: "page"
+          in: "query"
+          schema: { type: "integer", minimum: 0, maximum: 10000, default: 0 }
+        - name: "size"
+          in: "query"
+          schema: { type: "integer", minimum: 1, maximum: 100, default: 20 }
+      responses:
+        "200":
+          description: "One page in newest-first order with a next-page indicator."
+          headers:
+            Cache-Control:
+              schema: { const: "no-store" }
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/AdminDashboardPage"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/InvalidAccessToken"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   "/auth/register":
     post:
       tags: ["Identity"]
@@ -2261,6 +2315,44 @@ components:
         maximum: 100
         default: 20
   schemas:
+    AdminDashboardSummary:
+      type: "object"
+      required: [asOf, users, activeUsers, venues, publishedVenues, venuesInReview, bookings, confirmedBookings, pendingBookings, openPaymentFindings, captureReviewCases, expiredHoldsAwaitingRelease, pendingCaptureEvents, unresolvedRefunds]
+      properties:
+        asOf: { type: "string", format: "date-time" }
+        users: { type: "integer", format: "int64", minimum: 0 }
+        activeUsers: { type: "integer", format: "int64", minimum: 0 }
+        venues: { type: "integer", format: "int64", minimum: 0 }
+        publishedVenues: { type: "integer", format: "int64", minimum: 0 }
+        venuesInReview: { type: "integer", format: "int64", minimum: 0 }
+        bookings: { type: "integer", format: "int64", minimum: 0 }
+        confirmedBookings: { type: "integer", format: "int64", minimum: 0 }
+        pendingBookings: { type: "integer", format: "int64", minimum: 0 }
+        openPaymentFindings: { type: "integer", format: "int64", minimum: 0 }
+        captureReviewCases: { type: "integer", format: "int64", minimum: 0 }
+        expiredHoldsAwaitingRelease: { type: "integer", format: "int64", minimum: 0 }
+        pendingCaptureEvents: { type: "integer", format: "int64", minimum: 0 }
+        unresolvedRefunds: { type: "integer", format: "int64", minimum: 0 }
+    AdminDashboardPage:
+      type: "object"
+      required: [items, page, size, hasNext]
+      properties:
+        page: { type: "integer", minimum: 0, maximum: 10000 }
+        size: { type: "integer", minimum: 1, maximum: 100 }
+        hasNext: { type: "boolean" }
+        items:
+          type: "array"
+          maxItems: 100
+          items:
+            type: "object"
+            required: [recordId, label, status, context, occurredAt, amountPaise]
+            properties:
+              recordId: { type: ["string", "null"], format: "uuid" }
+              label: { type: "string" }
+              status: { type: "string" }
+              context: { type: "string" }
+              occurredAt: { type: "string", format: "date-time" }
+              amountPaise: { type: ["integer", "null"], format: "int64" }
     OwnerCalendar:
       type: "object"
       required: [date, days, timeZone, courts, blocks]
