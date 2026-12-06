@@ -28,9 +28,13 @@ class PostgresCustomerAccounts implements CustomerAccounts {
                 VALUES (?, ?, ?, 'ACTIVE', ?, ?)
                 ON CONFLICT ON CONSTRAINT users_email_unique DO NOTHING
                 RETURNING id, created_at
+            ), granted_customer AS (
+                INSERT INTO identity.user_roles (user_id, role_code, created_at, updated_at)
+                SELECT id, 'CUSTOMER', created_at, created_at FROM created_user
+                RETURNING user_id
             )
-            INSERT INTO identity.user_roles (user_id, role_code, created_at, updated_at)
-            SELECT id, 'CUSTOMER', created_at, created_at FROM created_user
+            INSERT INTO notification.customer_deliveries (source_id, recipient_id, template)
+            SELECT user_id, user_id, 'REGISTRATION' FROM granted_customer
             """, id, normalizedEmail, passwordHash, timestamp, timestamp) == 1;
     }
 }

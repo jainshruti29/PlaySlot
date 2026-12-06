@@ -41,6 +41,7 @@ import static org.assertj.core.api.Assertions.assertThat;
     "playslot.booking.expiry.enabled=false",
     "playslot.mail.venue-decision-scheduling-enabled=false",
     "playslot.outbox.scheduling-enabled=false",
+    "playslot.notification.scheduling-enabled=false",
     "playslot.booking.hold-duration=PT23H"
 })
 @Testcontainers

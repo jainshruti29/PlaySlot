@@ -23,3 +23,37 @@ Use `docker compose down` to remove the containers while retaining the named dat
 Starting the backend applies the versioned Flyway scripts in `backend/src/main/resources/db/migration/`. V1 enables PostGIS and `btree_gist` in `public`. V2 creates the module schemas from the [database design](../architecture/database-erd.md). Flyway keeps history in `flyway.flyway_schema_history`, so it can migrate a fresh Compose database whose `public` schema already contains PostGIS. Hibernate validates mapped schemas and Flyway owns schema changes.
 
 The database server must have both extension packages available. For managed environments, provision them in `public` with an authorized database role if the migration role cannot install them. Run migrations with a role permitted to create and manage the module schemas. Spring Boot accepts separate Flyway credentials through `SPRING_FLYWAY_USER` and `SPRING_FLYWAY_PASSWORD`. If a dedicated deployment task applies migrations, set `SPRING_FLYWAY_ENABLED=false` on the serving instances after migration succeeds. Hibernate validation stays enabled. Supply credentials through the environment or an approved secret store. Leave automatic baselining off and keep applied scripts immutable.
+
+## Customer notification testing (PS-086)
+
+The customer notification worker sends registration, booking confirmation,
+cancellation and successful refund emails through the configured SMTP
+server. In local development Mailpit captures SMTP messages in its inbox
+at `http://127.0.0.1:8025`. [Mailpit SMTP documentation](https://mailpit.axllent.org/docs/usage/sending-messages/)
+
+A new account and its welcome delivery commit together. The published
+booking and payment feed queues the other delivery records. Each source
+event, recipient, template and channel has a unique delivery record.
+Workers lease pending records, retry temporary failures for up to five
+delivery attempts and retain terminal outcomes. A confirmation that has
+already been superseded by cancellation is skipped when claimed. SMTP
+can accept a message before a worker has recorded its acknowledgement,
+which can result in repeat delivery after a crash.
+
+Override plain-text subject and body using
+`playslot.notification.templates.<template>.<subject-or-body>`.
+Template names are `registration`, `booking-confirmation`,
+`cancellation`, and `refund`. Booking templates support
+`{bookingId}`, `{venue}` and `{startsAt}`, with the start rendered
+in the venue time zone. Refunds also support `{amount}`. Registration
+uses fixed text. New template values are validated at startup.
+
+Set `PLAYSLOT_NOTIFICATION_SCHEDULING_ENABLED=false` to pause delivery.
+The optional SMS adapter uses a configured HTTPS relay, a bearer token
+and the delivery UUID in `Idempotency-Key`. Enable it with
+`PLAYSLOT_NOTIFICATION_SMS_ENABLED=true` and set
+`PLAYSLOT_NOTIFICATION_SMS_URL` and `PLAYSLOT_NOTIFICATION_SMS_TOKEN`
+through deployment configuration. The relay accepts JSON fields `to`
+and `body` and acknowledges accepted deliveries with an HTTP 2xx
+response. Current customer events queue email. SMS delivery requires a
+verified phone recipient and an opt-in flow.

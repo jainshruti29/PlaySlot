@@ -68,6 +68,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
     "playslot.booking.expiry.enabled=false",
     "playslot.mail.venue-decision-scheduling-enabled=false",
     "playslot.outbox.scheduling-enabled=false",
+    "playslot.notification.scheduling-enabled=false",
+    "playslot.notification.templates.registration.subject=Welcome to the PlaySlot test inbox",
     "playslot.payment.razorpay.enabled=true",
     "playslot.payment.razorpay.key-id=rzp_test_fixture",
     "playslot.payment.razorpay.key-secret=fixture-only",
@@ -108,6 +110,8 @@ class PaymentSchemaIT {
     @Autowired private PaymentReconciliationAlerts reconciliationAlerts;
     @Autowired private MeterRegistry metrics;
     @Autowired private AccessTokens accessTokens;
+    @Autowired private com.playslot.identity.application.port.in.RegisterCustomer registration;
+    @Autowired private com.playslot.notification.application.port.in.DispatchCustomerNotifications customerNotifications;
     @Autowired private com.playslot.notification.application.port.in.PublishBusinessEvents outbox;
     @Autowired private com.playslot.notification.application.port.in.DispatchVenueDecisionEmails venueDecisionEmails;
     @org.springframework.test.context.bean.override.mockito.MockitoBean
@@ -170,6 +174,99 @@ class PaymentSchemaIT {
     }
 
     @LocalServerPort private int port;
+
+    @Test
+    void deliversFourTemplatesToMailpitAndRetriesRegistrationWithoutDuplicates() throws Exception {
+        jdbc.update("""
+            UPDATE notification.customer_deliveries SET next_attempt_at = now() + interval '1 day'
+            WHERE status = 'PENDING'
+            """);
+        try (var inbox = new org.testcontainers.containers.GenericContainer<>(DockerImageName.parse("axllent/mailpit:v1.27.4"))
+                .withExposedPorts(1025, 8025)) {
+            inbox.start();
+            var smtp = new org.springframework.mail.javamail.JavaMailSenderImpl();
+            smtp.setHost(inbox.getHost());
+            smtp.setPort(inbox.getMappedPort(1025));
+            smtp.getJavaMailProperties().setProperty("mail.smtp.connectiontimeout", "3000");
+            smtp.getJavaMailProperties().setProperty("mail.smtp.timeout", "3000");
+            String email = UUID.randomUUID() + "@example.test";
+            var welcomeAttempts = new AtomicInteger();
+            org.mockito.Mockito.doAnswer(call -> {
+                org.springframework.mail.SimpleMailMessage message = call.getArgument(0);
+                if (message.getTo() != null && List.of(message.getTo()).contains(email)) {
+                    if ("Welcome to the PlaySlot test inbox".equals(message.getSubject())
+                            && welcomeAttempts.getAndIncrement() == 0) {
+                        throw new org.springframework.mail.MailSendException("fixture temporary failure");
+                    }
+                    smtp.send(message);
+                }
+                return null;
+            }).when(mail).send(org.mockito.ArgumentMatchers.any(org.springframework.mail.SimpleMailMessage.class));
+            assertThat(registration.register(email, "fixture registration password")).isTrue();
+            assertThat(registration.register(email, "fixture registration password")).isFalse();
+            UUID customer = jdbc.queryForObject("SELECT id FROM identity.users WHERE email_normalized = ?",
+                UUID.class, email);
+            customerNotifications.dispatchDue();
+            assertThat(deliveryStatuses(customer)).containsExactly("REGISTRATION:PENDING");
+            jdbc.update("""
+                UPDATE notification.customer_deliveries SET next_attempt_at = now()
+                WHERE recipient_id = ? AND template = 'REGISTRATION'
+                """, customer);
+            customerNotifications.dispatchDue();
+            assertThat(deliveryStatuses(customer)).containsExactly("REGISTRATION:SENT");
+
+            var order = checkoutOrder(false, 5000, customer);
+            String payment = "pay_notifications086";
+            try (var client = HttpClient.newHttpClient()) {
+                captureEvent(client, order, "evt_notifications086", payment, 1500);
+                captureWorker.processDue();
+                publishQueuedEvents();
+                dispatchQueuedNotifications();
+                assertThat(deliveryStatuses(customer)).contains("BOOKING_CONFIRMATION:SENT");
+
+                cancelAsCustomer(order.booking());
+                publishQueuedEvents();
+                refunds.processDue();
+                makeRefundDue(payment);
+                refunds.processDue();
+                publishQueuedEvents();
+                dispatchQueuedNotifications();
+                dispatchQueuedNotifications();
+                assertThat(deliveryStatuses(customer)).containsExactly("BOOKING_CONFIRMATION:SENT",
+                    "CANCELLATION:SENT", "REFUND:SENT", "REGISTRATION:SENT");
+
+                String api = "http://" + inbox.getHost() + ":" + inbox.getMappedPort(8025) + "/api/v1/";
+                String messages = mailpit(client, api + "messages");
+                assertThat(JsonPath.<List<String>>read(messages, "$.messages[*].Subject")).containsExactlyInAnyOrder(
+                    "Welcome to the PlaySlot test inbox", "Your PlaySlot booking is confirmed",
+                    "Your PlaySlot booking was cancelled", "Your PlaySlot refund was processed");
+                assertThat(JsonPath.<List<String>>read(messages, "$.messages[*].To[*].Address"))
+                    .containsOnly(email).hasSize(4);
+                String refundMessage = JsonPath.<List<String>>read(messages,
+                    "$.messages[?(@.Subject == 'Your PlaySlot refund was processed')].ID").getFirst();
+                assertThat(JsonPath.<String>read(mailpit(client, api + "message/" + refundMessage), "$.Text"))
+                    .contains("INR 7.50", order.booking().toString());
+            }
+        }
+    }
+
+    private List<String> deliveryStatuses(UUID recipient) {
+        return jdbc.queryForList("""
+            SELECT template || ':' || status FROM notification.customer_deliveries
+            WHERE recipient_id = ? ORDER BY template
+            """, String.class, recipient);
+    }
+
+    private void dispatchQueuedNotifications() {
+        for (int batch = 0; batch < 16; batch++) customerNotifications.dispatchDue();
+    }
+
+    private static String mailpit(HttpClient client, String url) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(15)).GET().build();
+        var response = client.send(request, HttpResponse.BodyHandlers.ofString());
+        assertThat(response.statusCode()).isEqualTo(200);
+        return response.body();
+    }
 
     @Test
     void outboxRollsBackWithItsSourceThenPublishesWithRetriesAndExposesTerminalFailures() throws Exception {

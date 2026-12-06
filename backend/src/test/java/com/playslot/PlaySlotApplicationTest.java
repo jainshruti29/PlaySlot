@@ -24,10 +24,14 @@ import static org.mockito.Mockito.when;
     "playslot.booking.expiry.enabled=false",
     "playslot.mail.venue-decision-scheduling-enabled=false",
     "playslot.outbox.scheduling-enabled=false",
+    "playslot.notification.scheduling-enabled=false",
     "playslot.location.provider=mock",
     "spring.autoconfigure.exclude=org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration"
 })
 class PlaySlotApplicationTest {
+
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
+    private com.playslot.notification.application.port.out.CustomerNotificationWork customerNotificationWork;
 
     @org.springframework.test.context.bean.override.mockito.MockitoBean
     private com.playslot.notification.application.port.out.BusinessOutbox businessOutbox;

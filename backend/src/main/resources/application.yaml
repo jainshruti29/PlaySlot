@@ -36,6 +36,12 @@ spring:
       mode: never
 
 playslot:
+  notification:
+    scheduling-enabled: "${PLAYSLOT_NOTIFICATION_SCHEDULING_ENABLED:true}"
+    sms:
+      enabled: "${PLAYSLOT_NOTIFICATION_SMS_ENABLED:false}"
+      url: "${PLAYSLOT_NOTIFICATION_SMS_URL:}"
+      token: "${PLAYSLOT_NOTIFICATION_SMS_TOKEN:}"
   outbox:
     scheduling-enabled: "${PLAYSLOT_OUTBOX_SCHEDULING_ENABLED:true}"
   payment:
