@@ -695,6 +695,76 @@ class PaymentSchemaIT {
     }
 
     @Test
+    void activityReportsReconcileBookingsInventoryAndVerifiedRefunds() throws Exception {
+        var order = checkoutOrder(false, 5000);
+        var foreign = checkoutOrder(false);
+        UUID owner = bookingCustomer(order.booking());
+        UUID otherOwner = bookingCustomer(foreign.booking());
+        UUID venue = venueForBooking(order.booking());
+        UUID foreignVenue = venueForBooking(foreign.booking());
+        jdbc.update("""
+            INSERT INTO venue.venue_memberships (venue_id, user_id, venue_role, created_at, updated_at)
+            VALUES (?, ?, 'OWNER', now(), now())
+            """, venue, owner);
+        jdbc.update("UPDATE catalog.venues SET name = ?, time_zone = 'UTC' WHERE id = ?", "=1+1", venue);
+        String ownerToken = sessionToken(owner, "PARTNER");
+        String adminToken = sessionToken(otherOwner, "ADMIN");
+        var day = java.time.LocalDate.now(java.time.ZoneOffset.UTC);
+        String period = "?from=" + day + "&until=" + day.plusDays(4);
+        String ownerPath = "/api/v1/partner/venues/" + venue + "/reports/activity";
+        String adminPath = "/api/v1/admin/reports/activity";
+        String payment = "pay_activity089";
+
+        try (var client = HttpClient.newHttpClient()) {
+            captureEvent(client, order, "evt_activity089", payment, 1500);
+            captureWorker.processDue();
+            var confirmed = readPayment(client, ownerPath + period, ownerToken);
+            assertThat(confirmed.statusCode()).isEqualTo(200);
+            assertThat(JsonPath.<String>read(confirmed.body(), "$.totals.grossPaise")).isEqualTo("1500");
+            assertThat(JsonPath.<Integer>read(confirmed.body(), "$.totals.confirmed")).isEqualTo(1);
+            assertThat(JsonPath.<Integer>read(confirmed.body(), "$.totals.bookedSlots")).isEqualTo(1);
+            assertThat(JsonPath.<Integer>read(confirmed.body(), "$.totals.bookableSlots")).isEqualTo(1);
+            assertThat(JsonPath.<List<String>>read(confirmed.body(), "$.courts[*].venueId")).containsExactly(venue.toString());
+            assertThat(readPayment(client, ownerPath.replace(venue.toString(), foreignVenue.toString()) + ".csv" + period,
+                ownerToken).statusCode()).isEqualTo(404);
+            assertThat(readPayment(client, adminPath + period, ownerToken).statusCode()).isEqualTo(403);
+            assertThat(readPayment(client, adminPath + ".csv" + period, null).statusCode()).isEqualTo(401);
+            assertThat(readPayment(client, ownerPath + "?from=" + day + "&until=" + day, ownerToken).statusCode())
+                .isEqualTo(400);
+
+            cancelAsCustomer(order.booking());
+            publishQueuedEvents();
+            refunds.processDue();
+            var pending = readPayment(client, ownerPath + period, ownerToken);
+            assertThat(JsonPath.<String>read(pending.body(), "$.totals.refundedPaise")).isEqualTo("0");
+            makeRefundDue(payment);
+            refunds.processDue();
+            var cancelled = readPayment(client, ownerPath + period, ownerToken);
+            assertThat(JsonPath.<Integer>read(cancelled.body(), "$.totals.cancelled")).isEqualTo(1);
+            assertThat(JsonPath.<String>read(cancelled.body(), "$.totals.grossPaise")).isEqualTo("0");
+            assertThat(JsonPath.<Integer>read(cancelled.body(), "$.totals.bookedSlots")).isZero();
+            assertThat(JsonPath.<String>read(cancelled.body(), "$.totals.refundedPaise")).isEqualTo("750");
+
+            var refundDay = readPayment(client, adminPath + "?from=" + day + "&until=" + day.plusDays(1)
+                + "&venueId=" + venue, adminToken);
+            assertThat(refundDay.statusCode()).isEqualTo(200);
+            assertThat(JsonPath.<Integer>read(refundDay.body(), "$.totals.bookings")).isZero();
+            assertThat(JsonPath.<Integer>read(refundDay.body(), "$.totals.refunds")).isEqualTo(1);
+            assertThat(JsonPath.<String>read(refundDay.body(), "$.totals.refundedPaise")).isEqualTo("750");
+            var platform = readPayment(client, adminPath + period, adminToken);
+            assertThat(platform.statusCode()).isEqualTo(200);
+            assertThat(JsonPath.<List<String>>read(platform.body(), "$.courts[*].venueId"))
+                .contains(venue.toString(), foreignVenue.toString());
+            var csv = readPayment(client, adminPath + ".csv" + period + "&venueId=" + venue, adminToken);
+            assertThat(csv.statusCode()).isEqualTo(200);
+            assertThat(csv.headers().firstValue("Content-Type")).hasValueSatisfying(type -> assertThat(type).startsWith("text/csv"));
+            assertThat(csv.headers().firstValue("Content-Disposition")).hasValue("attachment; filename=\"playslot-activity.csv\"");
+            assertThat(csv.body()).contains("\"'=1+1\"").doesNotContain(foreignVenue.toString());
+            assertThat(csv.body().lines().skip(1).toList()).hasSize(2).allSatisfy(row -> assertThat(row).endsWith(",1,750"));
+        }
+    }
+
+    @Test
     void ownerDashboardScopesEveryMetricToTheOwnedVenue() throws Exception {
         var owned = checkoutOrder(false);
         var foreign = checkoutOrder(false);

@@ -617,3 +617,15 @@ in-progress case to resolved, and reopen or close a resolved case. Closed
 cases preserve history and reject new comments. Updates use row locks and
 status versions. Creation, comments, and status changes retain their actor
 and timestamp in the same transaction.
+## Activity reporting (PS-089)
+
+| Scope | JSON endpoint | CSV endpoint |
+| --- | --- | --- |
+| Venue owner | `GET /api/v1/partner/venues/{venueId}/reports/activity` | Same path with `.csv` |
+| Administrator | `GET /api/v1/admin/reports/activity` | Same path with `.csv` |
+
+Both formats require ISO dates `from` (inclusive) and `until` (exclusive), with a maximum range of 93 days. Venue-specific reports use the venue's configured time zone. Administrators can supply `venueId` for that same scope or omit it for a platform-wide UTC report. Owner access requires active ownership. A venue outside the owner's scope returns 404. Exports exceeding 10,000 courts return 422.
+
+Each report reads one PostgreSQL snapshot and returns totals and per-court figures. Booking activity counts records by scheduled booking start and current status. Gross booking value sums the original totals of confirmed and completed bookings before refunds and fees. Occupancy is booked slots divided by bookable generated slots, with no percentage when the denominator is zero. The denominator includes confirmed and completed booking inventory and excludes other slots that are inactive, blocked by an active maintenance claim, or covered by an active closure. Refunds count verified successful refunds by verification time, including refunds for bookings outside the selected period. Amounts are exact integer paise and JSON represents them as strings.
+
+CSV is a UTF-8 attachment with `TOTAL` and `COURT` rows. Venue and court labels are escaped as CSV fields and receive a text prefix when they could be interpreted as spreadsheet formulas.
