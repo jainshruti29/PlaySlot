@@ -166,6 +166,56 @@ class PaymentSchemaIT {
     @LocalServerPort private int port;
 
     @Test
+    void ownerDashboardScopesEveryMetricToTheOwnedVenue() throws Exception {
+        var owned = checkoutOrder(false);
+        var foreign = checkoutOrder(false);
+        UUID owner = bookingCustomer(owned.booking());
+        UUID foreignOwner = bookingCustomer(foreign.booking());
+        UUID ownedVenue = venueForBooking(owned.booking());
+        UUID foreignVenue = venueForBooking(foreign.booking());
+        jdbc.update("""
+            INSERT INTO venue.venue_memberships (venue_id, user_id, venue_role, created_at, updated_at)
+            VALUES (?, ?, 'OWNER', now(), now()), (?, ?, 'OWNER', now(), now())
+            """, ownedVenue, owner, foreignVenue, foreignOwner);
+        jdbc.update("""
+            INSERT INTO availability.slots (id, court_id, starts_at, ends_at)
+            SELECT ?, court_id, ends_at, ends_at + interval '1 hour' FROM booking.bookings WHERE id = ?
+            """, UUID.randomUUID(), owned.booking());
+        String token = sessionToken(owner, "PARTNER");
+        String ownPath = "/api/v1/partner/venues/" + ownedVenue + "/dashboard";
+        String foreignPath = "/api/v1/partner/venues/" + foreignVenue + "/dashboard";
+        try (var client = HttpClient.newHttpClient()) {
+            captureEvent(client, owned, "evt_dashboardOwn081", "pay_dashboardOwn081", 1500);
+            captureEvent(client, foreign, "evt_dashboardOther081", "pay_dashboardOther081", 1500);
+            captureWorker.processDue();
+            assertThat(bookingState(foreign.booking())).isEqualTo("CONFIRMED");
+            var result = readPayment(client, ownPath, token);
+            assertThat(result.statusCode()).isEqualTo(200);
+            assertThat(result.headers().firstValue("Cache-Control")).contains("no-store");
+            assertThat(JsonPath.<String>read(result.body(), "$.grossBookingValuePaise")).isEqualTo("1500");
+            assertThat(JsonPath.<Integer>read(result.body(), "$.bookedSlots")).isEqualTo(1);
+            assertThat(JsonPath.<Integer>read(result.body(), "$.bookableSlots")).isEqualTo(2);
+            assertThat(JsonPath.<Integer>read(result.body(), "$.courts[0].reservations")).isEqualTo(1);
+            assertThat(JsonPath.<List<String>>read(result.body(), "$.upcoming[*].bookingId"))
+                .containsExactly(owned.booking().toString());
+            assertThat(readPayment(client, foreignPath, token).statusCode()).isEqualTo(404);
+            assertThat(readPayment(client, ownPath, null).statusCode()).isEqualTo(401);
+            assertThat(readPayment(client, ownPath, sessionToken(foreignOwner, "CUSTOMER")).statusCode()).isEqualTo(403);
+            jdbc.update("""
+                INSERT INTO venue.venue_memberships (venue_id, user_id, venue_role, created_at, updated_at)
+                VALUES (?, ?, 'MANAGER', now(), now())
+                """, ownedVenue, foreignOwner);
+            assertThat(readPayment(client, ownPath, sessionToken(foreignOwner, "PARTNER")).statusCode()).isEqualTo(404);
+        }
+    }
+
+    private UUID venueForBooking(UUID booking) {
+        return jdbc.queryForObject("""
+            SELECT c.venue_id FROM booking.bookings b JOIN catalog.courts c ON c.id = b.court_id WHERE b.id = ?
+            """, UUID.class, booking);
+    }
+
+    @Test
     void returnsVerifiedReceiptAndScopesPaymentHistoryAndCursors() throws Exception {
         var paid = checkoutOrder(false, 5000);
         UUID customer = bookingCustomer(paid.booking());

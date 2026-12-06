@@ -62,6 +62,32 @@ export interface CalendarDay {
   }[];
 }
 
+export interface OwnerDashboard {
+  timeZone: string;
+  fromDate: string;
+  untilDateExclusive: string;
+  asOf: string;
+  currency: 'INR';
+  bookedSlots: number;
+  bookableSlots: number;
+  grossBookingValuePaise: string;
+  courts: {
+    courtId: string;
+    name: string;
+    reservations: number;
+    bookedSlots: number;
+    bookableSlots: number;
+    grossBookingValuePaise: string;
+  }[];
+  upcoming: {
+    bookingId: string;
+    courtName: string;
+    startsAt: string;
+    endsAt: string;
+    channel: 'CUSTOMER' | 'WALK_IN';
+  }[];
+}
+
 function object<T>(value: unknown): T {
   if (!value || typeof value !== 'object' || Array.isArray(value))
     throw new Error('Expected an object.');
@@ -136,6 +162,8 @@ export const venueApi = {
     get('/partner/onboarding', object<{ status: string }>, signal),
   apply: () => write('/partner/onboarding', 'POST', undefined, object<{ status: string }>),
   venue: (id: string, signal?: AbortSignal) => get(partner(id), object<Venue>, signal),
+  dashboard: (id: string, signal?: AbortSignal) =>
+    get(partner(id) + '/dashboard', object<OwnerDashboard>, signal),
   create: (body: unknown) => command('/venues', 'POST', body, object<Venue>),
   update: (id: string, body: unknown) => command(venue(id), 'PATCH', body, object<Venue>),
   lifecycle: (id: string, body: unknown) =>

@@ -18,6 +18,11 @@ class CheckVenueBookingAccess implements VenueBookingAccess {
     }
 
     @Override
+    public boolean canReadOwnerDashboard(UUID actorId, UUID venueId) {
+        return memberships.currentMembership(venueId, actorId).filter("OWNER"::equals).isPresent();
+    }
+
+    @Override
     public boolean canReadReservations(UUID actorId, UUID venueId) {
         return memberships.currentMembership(venueId, actorId).filter(READERS::contains).isPresent();
     }

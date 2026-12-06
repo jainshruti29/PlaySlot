@@ -1744,6 +1744,32 @@ paths:
           $ref: "#/components/responses/NotFound"
         "503":
           $ref: "#/components/responses/Unavailable"
+  "/partner/venues/{venueId}/dashboard":
+    get:
+      tags: ["Bookings"]
+      operationId: "getOwnerDashboard"
+      description: "The partner must hold active OWNER membership of this venue. The period is today plus six days in the venue time zone."
+      parameters:
+        - name: "venueId"
+          in: "path"
+          required: true
+          schema: { type: "string", format: "uuid" }
+      responses:
+        "200":
+          description: "Venue metrics and up to 20 upcoming confirmed reservations."
+          headers:
+            Cache-Control:
+              schema: { const: "no-store" }
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/OwnerDashboard"
+        "401":
+          $ref: "#/components/responses/InvalidAccessToken"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   "/partner/venues/{venueId}/reservations":
     get:
       tags: ["Bookings"]
@@ -2200,6 +2226,42 @@ components:
         maximum: 100
         default: 20
   schemas:
+    OwnerDashboard:
+      type: "object"
+      required: [timeZone, fromDate, untilDateExclusive, asOf, currency, bookedSlots, bookableSlots, grossBookingValuePaise, courts, upcoming]
+      properties:
+        timeZone: { type: "string" }
+        fromDate: { type: "string", format: "date" }
+        untilDateExclusive: { type: "string", format: "date" }
+        asOf: { type: "string", format: "date-time" }
+        currency: { const: "INR" }
+        bookedSlots: { type: "integer", minimum: 0 }
+        bookableSlots: { type: "integer", minimum: 0 }
+        grossBookingValuePaise: { type: "string", pattern: "^[0-9]+$" }
+        courts:
+          type: "array"
+          items:
+            type: "object"
+            required: [courtId, name, reservations, bookedSlots, bookableSlots, grossBookingValuePaise]
+            properties:
+              courtId: { type: "string", format: "uuid" }
+              name: { type: "string" }
+              reservations: { type: "integer", minimum: 0 }
+              bookedSlots: { type: "integer", minimum: 0 }
+              bookableSlots: { type: "integer", minimum: 0 }
+              grossBookingValuePaise: { type: "string", pattern: "^[0-9]+$" }
+        upcoming:
+          type: "array"
+          maxItems: 20
+          items:
+            type: "object"
+            required: [bookingId, courtName, startsAt, endsAt, channel]
+            properties:
+              bookingId: { type: "string", format: "uuid" }
+              courtName: { type: "string" }
+              startsAt: { type: "string", format: "date-time" }
+              endsAt: { type: "string", format: "date-time" }
+              channel: { enum: ["CUSTOMER", "WALK_IN"] }
     Problem:
       type: "object"
       required: ["title", "status", "code"]

@@ -320,3 +320,26 @@ selections, duplicate keys, expiry versus confirmation, and cancellation
 versus resale. It verifies that a losing request leaves no booking items or
 receipt, and that cancellation replay leaves the replacement claim intact.
 Payment confirmation is exercised at the database boundary.
+
+## Owner dashboard (PS-081)
+
+The Overview tab calls `GET /api/v1/partner/venues/{venueId}/dashboard`.
+The caller needs the platform partner role and active owner membership of
+the selected venue. Every metric and upcoming reservation uses that venue
+scope. Responses contain booking and court information without customer
+contact details and use `Cache-Control: no-store`.
+
+The period covers today and the next six calendar days in the venue time
+zone. Upcoming reservations are the first 20 confirmed bookings starting
+at or after the snapshot time and before the end of the period. Court
+activity counts confirmed and completed bookings by their start date,
+including walk-ins. Gross booking value sums their stored booking totals
+before refunds and fees. Amounts travel as decimal strings of INR paise
+so aggregates retain exact precision in the browser.
+
+Occupancy is the count of slots occupied by confirmed or completed
+reservations divided by generated bookable inventory for the period.
+Booked slots remain in capacity if later withdrawn. Active unbooked slots
+overlapping an active maintenance claim are excluded. Holds contribute
+capacity without contributing occupied slots. The overview shows an
+empty capacity state when there are no generated bookable slots.
