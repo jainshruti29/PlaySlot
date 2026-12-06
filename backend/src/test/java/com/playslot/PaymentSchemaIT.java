@@ -211,8 +211,13 @@ class PaymentSchemaIT {
             assertThat(JsonPath.<List<String>>read(readPayment(client, base, outsiderToken).body(), "$.items[*].id"))
                 .isEmpty();
             assertThat(readPayment(client, admin, customerToken).statusCode()).isEqualTo(403);
+            assertThat(readPayment(client, admin + "/" + id + "/history", customerToken).statusCode()).isEqualTo(403);
             String adminToken = sessionToken(outsider, "ADMIN");
             String status = admin + "/" + id + "/status";
+            assertThat(supportWrite(client, "PATCH", status, customerToken, null,
+                "{\"status\":\"IN_PROGRESS\",\"expectedVersion\":0}").statusCode()).isEqualTo(403);
+            assertThat(supportWrite(client, "POST", admin + "/" + id + "/comments", customerToken, "spoofed-reply",
+                "{\"message\":\"Not an administrator.\"}").statusCode()).isEqualTo(403);
             assertThat(supportWrite(client, "PATCH", status, adminToken, null,
                 "{\"status\":\"CLOSED\",\"expectedVersion\":0}").statusCode()).isEqualTo(409);
             assertThat(supportWrite(client, "PATCH", status, adminToken, null,
@@ -553,9 +558,13 @@ class PaymentSchemaIT {
             WHERE id IN (?, ?)
             """, approvedVenue, rejectedVenue);
         String reviewerToken = sessionToken(reviewer, "ADMIN");
-        String ownerToken = sessionToken(owner, "ADMIN");
+        String partnerToken = sessionToken(owner, "PARTNER");
         String path = "/api/v1/admin/venues/" + approvedVenue;
         try (var client = HttpClient.newHttpClient()) {
+            assertThat(reviewDecision(client, path, partnerToken, "partner", "APPROVE", 0, "VERIFIED").statusCode())
+                .isEqualTo(403);
+            assertThat(readPayment(client, path + "/review-history", partnerToken).statusCode()).isEqualTo(403);
+            String ownerToken = sessionToken(owner, "ADMIN");
             assertThat(reviewDecision(client, path, ownerToken, "self", "APPROVE", 0, "VERIFIED").statusCode())
                 .isEqualTo(403);
             assertThat(reviewDecision(client, path, reviewerToken, "approval", "APPROVE", 0, "VERIFIED").statusCode())
@@ -593,6 +602,10 @@ class PaymentSchemaIT {
         assertThat(jdbc.queryForObject("""
             SELECT attempts FROM notification.venue_decision_email WHERE recipient_id = ? ORDER BY decision_id LIMIT 1
             """, Integer.class, owner)).isEqualTo(1);
+        for (int attempt = 0; attempt < 3; attempt++) venueDecisionEmails.dispatchOne();
+        assertThat(jdbc.queryForList("""
+            SELECT status FROM notification.venue_decision_email WHERE recipient_id = ? ORDER BY decision_id
+            """, String.class, owner)).containsExactly("PENDING", "SENT", "SENT");
         jdbc.update("""
             UPDATE notification.venue_decision_email SET next_attempt_at = clock_timestamp() - interval '1 minute'
             WHERE recipient_id = ? AND attempts = 1
@@ -818,24 +831,45 @@ class PaymentSchemaIT {
                 .containsExactly("BOOKED", "AVAILABLE");
             String closures = ownPath.replace("/dashboard", "/closures");
             assertThat(createCalendarBlock(client, closures, outsiderToken, court, openStart).statusCode()).isEqualTo(403);
+            String foreignClosures = foreignPath.replace("/dashboard", "/closures");
+            UUID foreignCourt = jdbc.queryForObject("SELECT court_id FROM booking.bookings WHERE id = ?",
+                UUID.class, foreign.booking());
+            assertThat(createCalendarBlock(client, foreignClosures, token, foreignCourt, openStart).statusCode())
+                .isEqualTo(404);
             assertThat(createCalendarBlock(client, closures, token, court, openStart.minus(Duration.ofHours(1)))
                 .statusCode()).isEqualTo(409);
             var blocked = createCalendarBlock(client, closures, token, court, openStart);
             assertThat(blocked.statusCode()).isEqualTo(201);
             assertThat(calendarStates(readPayment(client, calendar + "&days=7", token)))
                 .containsExactly("BOOKED", "BLOCKED");
+            var reportDay = openStart.minus(Duration.ofHours(1)).atZone(zone).toLocalDate();
+            String report = ownPath.replace("/dashboard", "/reports/activity")
+                + "?from=" + reportDay + "&until=" + reportDay.plusDays(2);
+            assertOccupancy(readPayment(client, report, token), 1, 1);
             String closure = JsonPath.read(blocked.body(), "$.id");
             var remove = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + closures + "/" + closure))
                 .header("Authorization", "Bearer " + token).DELETE().build();
             assertThat(client.send(remove, HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(204);
             assertThat(calendarStates(readPayment(client, calendar + "&days=7", token)))
                 .containsExactly("BOOKED", "AVAILABLE");
+            assertOccupancy(readPayment(client, report, token), 1, 2);
             jdbc.update("""
                 INSERT INTO venue.venue_memberships (venue_id, user_id, venue_role, created_at, updated_at)
                 VALUES (?, ?, 'MANAGER', now(), now())
                 """, ownedVenue, foreignOwner);
-            assertThat(readPayment(client, ownPath, sessionToken(foreignOwner, "PARTNER")).statusCode()).isEqualTo(404);
+            String manager = sessionToken(foreignOwner, "PARTNER");
+            assertThat(readPayment(client, ownPath, manager).statusCode()).isEqualTo(404);
+            assertThat(readPayment(client, report.replace("/activity?", "/activity.csv?"), manager).statusCode())
+                .isEqualTo(404);
         }
+    }
+
+    private static void assertOccupancy(HttpResponse<String> report, int booked, int bookable) {
+        assertThat(report.statusCode()).isEqualTo(200);
+        assertThat(JsonPath.<Integer>read(report.body(), "$.totals.bookedSlots")).isEqualTo(booked);
+        assertThat(JsonPath.<Integer>read(report.body(), "$.totals.bookableSlots")).isEqualTo(bookable);
+        assertThat(JsonPath.<Integer>read(report.body(), "$.courts[0].totals.bookedSlots")).isEqualTo(booked);
+        assertThat(JsonPath.<Integer>read(report.body(), "$.courts[0].totals.bookableSlots")).isEqualTo(bookable);
     }
 
     private static List<String> calendarStates(HttpResponse<String> calendar) {
