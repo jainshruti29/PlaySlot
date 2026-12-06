@@ -1,5 +1,15 @@
 import { useEffect, useState } from 'react';
-import { Alert, Button, Chip, Stack, Typography } from '@mui/material';
+import {
+  Alert,
+  Button,
+  Chip,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
+  Stack,
+  Typography,
+} from '@mui/material';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { ApiError } from '../api/client';
@@ -202,11 +212,26 @@ function BookingSummary({ booking }: { booking: Booking }) {
 export function BookingDetailsPage() {
   const bookingId = useParams().bookingId;
   const { profile } = useSession();
+  const client = useQueryClient();
+  const [confirmCancel, setConfirmCancel] = useState(false);
+  const detailKey = ['booking', profile?.accountId, bookingId];
   const details = useQuery({
-    queryKey: ['booking', profile?.accountId, bookingId],
+    queryKey: detailKey,
     queryFn: ({ signal }) => bookingApi.detail(bookingId!, signal),
     enabled: isId(bookingId),
     refetchInterval: (query) => (query.state.data?.status === 'PENDING_PAYMENT' ? 10000 : false),
+  });
+  const cancel = useMutation({
+    mutationFn: bookingApi.cancel,
+    onSuccess: async (updated) => {
+      await client.cancelQueries({ queryKey: detailKey, exact: true });
+      client.setQueryData(detailKey, updated);
+      setConfirmCancel(false);
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ['booking-history', profile?.accountId] }),
+        client.invalidateQueries({ queryKey: ['availability'] }),
+      ]);
+    },
   });
   const booking = details.data;
   const seconds = useSecondsLeft(
@@ -254,6 +279,42 @@ export function BookingDetailsPage() {
           <Button onClick={() => void details.refetch()} disabled={details.isFetching}>
             Refresh status
           </Button>
+          {(booking.status === 'CONFIRMED' || (seconds !== null && seconds > 0)) && (
+            <Button color="error" onClick={() => setConfirmCancel(true)}>
+              Cancel booking
+            </Button>
+          )}
+          <Dialog
+            open={confirmCancel}
+            onClose={() => !cancel.isPending && setConfirmCancel(false)}
+            aria-labelledby="cancel-booking-title"
+          >
+            <DialogTitle id="cancel-booking-title">Cancel this booking?</DialogTitle>
+            <DialogContent>
+              Eligible cancellations release your reserved sessions. The booking policy determines
+              any refund.
+              {cancel.isError && <Alert severity="error">{problem(cancel.error)}</Alert>}
+            </DialogContent>
+            <DialogActions>
+              <Button
+                autoFocus
+                disabled={cancel.isPending}
+                onClick={() => {
+                  cancel.reset();
+                  setConfirmCancel(false);
+                }}
+              >
+                Keep booking
+              </Button>
+              <Button
+                color="error"
+                disabled={cancel.isPending}
+                onClick={() => cancel.mutate(booking.bookingId)}
+              >
+                {cancel.isPending ? 'Cancelling…' : 'Confirm cancellation'}
+              </Button>
+            </DialogActions>
+          </Dialog>
         </>
       )}
       <Button component={Link} to="/bookings">

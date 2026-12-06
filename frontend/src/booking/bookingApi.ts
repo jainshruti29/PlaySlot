@@ -178,6 +178,16 @@ export const bookingApi = {
       }),
     );
   },
+  cancel(bookingId: string) {
+    return session.authorized((token) =>
+      apiClient.request(`/bookings/${bookingId}/cancellations`, {
+        method: 'POST',
+        body: { reasonCode: 'CUSTOMER_REQUEST' },
+        headers: headers(token, `customer-cancel-${bookingId}`),
+        decode: (value) => decodeBooking(object(value).booking),
+      }),
+    );
+  },
   history(cursor: string | undefined, signal: AbortSignal) {
     return session.authorized((token) =>
       apiClient.request('/bookings', {

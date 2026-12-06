@@ -33,6 +33,8 @@ coverage/
 Thumbs.db
 
 # Logs
+/frontend/test-results/
+/frontend/playwright-report/
 *.log
 *.log.*
 logs/
