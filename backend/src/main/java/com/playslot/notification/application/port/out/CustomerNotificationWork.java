@@ -1,7 +1,7 @@
 package com.playslot.notification.application.port.out;
 
 import java.time.Instant;
-import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 import com.playslot.notification.application.port.out.NotificationChannel.Channel;
@@ -14,7 +14,7 @@ public interface CustomerNotificationWork {
                     UUID bookingId, String venue, Instant startsAt, String timeZone, Long refundPaise,
                     String refundCurrency) {}
 
-    List<Delivery> claimDue();
+    Optional<Delivery> claimNext();
 
-    void finish(Delivery delivery, Outcome outcome);
+    boolean finish(Delivery delivery, Outcome outcome);
 }

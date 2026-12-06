@@ -1,7 +1,7 @@
 package com.playslot.notification.infrastructure;
 
 import java.time.OffsetDateTime;
-import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 import com.playslot.notification.application.port.out.CustomerNotificationWork;
@@ -18,13 +18,13 @@ class PostgresCustomerNotificationWork implements CustomerNotificationWork {
     }
 
     @Override
-    public List<Delivery> claimDue() {
+    public Optional<Delivery> claimNext() {
         UUID lease = UUID.randomUUID();
         return jdbc.query("""
             WITH due AS (
                 SELECT id FROM notification.customer_deliveries
                 WHERE status = 'PENDING' AND next_attempt_at <= statement_timestamp()
-                ORDER BY next_attempt_at, id LIMIT 8 FOR UPDATE SKIP LOCKED
+                ORDER BY next_attempt_at, id LIMIT 1 FOR UPDATE SKIP LOCKED
             ), claimed AS (
                 UPDATE notification.customer_deliveries d
                 SET attempts = d.attempts + 1, lease_token = ?, next_attempt_at = statement_timestamp() + interval '3 minutes'
@@ -47,16 +47,19 @@ class PostgresCustomerNotificationWork implements CustomerNotificationWork {
                     Channel.valueOf(row.getString(3)), Template.valueOf(row.getString(4)), row.getString(5),
                     row.getObject(6, UUID.class), row.getString(7), startsAt == null ? null : startsAt.toInstant(),
                     row.getString(9), row.getObject(10, Long.class), row.getString(11));
-            }, lease);
+            }, lease).stream().findFirst();
     }
 
     @Override
-    public void finish(Delivery delivery, Outcome outcome) {
-        jdbc.update("""
+    public boolean finish(Delivery delivery, Outcome outcome) {
+        return jdbc.update("""
             UPDATE notification.customer_deliveries
             SET status = ?, finished_at = CASE WHEN ? = 'PENDING' THEN NULL ELSE statement_timestamp() END,
-                lease_token = NULL, next_attempt_at = statement_timestamp() + interval '1 minute' * attempts
+                lease_token = NULL,
+                next_attempt_at = CASE WHEN ? = 'PENDING'
+                    THEN statement_timestamp() + interval '1 minute' * power(2, least(attempts - 1, 4))
+                    ELSE next_attempt_at END
             WHERE id = ? AND lease_token = ? AND status = 'PENDING'
-            """, outcome.name(), outcome.name(), delivery.id(), delivery.lease());
+            """, outcome.name(), outcome.name(), outcome.name(), delivery.id(), delivery.lease()) == 1;
     }
 }

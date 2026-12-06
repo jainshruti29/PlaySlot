@@ -57,3 +57,25 @@ through deployment configuration. The relay accepts JSON fields `to`
 and `body` and acknowledges accepted deliveries with an HTTP 2xx
 response. Current customer events queue email. SMS delivery requires a
 verified phone recipient and an opt-in flow.
+
+## Customer notification worker (PS-087)
+
+The worker claims one committed delivery at a time using
+`FOR UPDATE SKIP LOCKED` and a three-minute lease. Each poll processes up
+to eight deliveries. The claim commits before the provider call, and the
+acknowledgement uses the lease token in a separate database statement.
+An expired claim can be recovered by another worker. Stale acknowledgements
+leave the new claim intact. Dispatch rejects an ambient database transaction.
+
+Temporary failures use delays of one, two, four and eight minutes
+before the fifth attempt. Terminal failures remain in
+`notification.customer_deliveries`. The source-event idempotency key
+prevents duplicate queue entries, while the stable delivery UUID is sent
+to the SMS relay as its idempotency key. See the SMTP crash behaviour above.
+
+Micrometer records `playslot.notification.deliveries` by `channel`,
+`outcome` and `reason`. Count `outcome=FAILED` for terminal failures and
+`outcome=PENDING` for retries. The worker increments these outcomes only
+after it records the result. The `playslot.notification.worker.errors`
+counter identifies claim, acknowledgement and stale-lease failures by
+phase. Logs use delivery IDs and reason codes.

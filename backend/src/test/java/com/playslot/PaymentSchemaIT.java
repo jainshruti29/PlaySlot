@@ -112,6 +112,7 @@ class PaymentSchemaIT {
     @Autowired private AccessTokens accessTokens;
     @Autowired private com.playslot.identity.application.port.in.RegisterCustomer registration;
     @Autowired private com.playslot.notification.application.port.in.DispatchCustomerNotifications customerNotifications;
+    @Autowired private com.playslot.notification.application.port.out.CustomerNotificationWork customerNotificationWork;
     @Autowired private com.playslot.notification.application.port.in.PublishBusinessEvents outbox;
     @Autowired private com.playslot.notification.application.port.in.DispatchVenueDecisionEmails venueDecisionEmails;
     @org.springframework.test.context.bean.override.mockito.MockitoBean
@@ -176,11 +177,121 @@ class PaymentSchemaIT {
     @LocalServerPort private int port;
 
     @Test
-    void deliversFourTemplatesToMailpitAndRetriesRegistrationWithoutDuplicates() throws Exception {
+    void providerFailureCannotRollBackBookingAndConcurrentWorkersRespectTheLease() throws Exception {
+        postponeOtherNotifications();
+        var order = checkoutOrder(false);
+        UUID customer = bookingCustomer(order.booking());
+        String email = customer + "@example.test";
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var calls = new AtomicInteger();
+        double retriesBefore = notificationMetric("PENDING", "PROVIDER_UNAVAILABLE");
+        double failuresBefore = notificationMetric("FAILED", "PROVIDER_UNAVAILABLE");
+        org.mockito.Mockito.doAnswer(call -> {
+            org.springframework.mail.SimpleMailMessage message = call.getArgument(0);
+            if (message.getTo() == null || !List.of(message.getTo()).contains(email)) return null;
+            assertThat(org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive())
+                .isFalse();
+            if (calls.incrementAndGet() == 1) {
+                entered.countDown();
+                assertThat(release.await(30, TimeUnit.SECONDS)).isTrue();
+            }
+            throw new org.springframework.mail.MailSendException("fixture outage");
+        }).when(mail).send(org.mockito.ArgumentMatchers.any(org.springframework.mail.SimpleMailMessage.class));
+        try (var client = HttpClient.newHttpClient()) {
+            captureEvent(client, order, "evt_notificationWorker087", "pay_notificationWorker087", 1500);
+            captureWorker.processDue();
+        }
+        assertThat(bookingState(order.booking())).isEqualTo("CONFIRMED");
+        assertThat(calls.get()).isZero();
+        publishQueuedEvents();
+        jdbc.update("""
+            UPDATE notification.customer_deliveries SET next_attempt_at = now() + interval '1 day'
+            WHERE status = 'PENDING' AND recipient_id <> ?
+            """, customer);
+        assertThatThrownBy(() -> new TransactionTemplate(transactions).executeWithoutResult(
+            tx -> customerNotifications.dispatchDue()))
+            .isInstanceOf(org.springframework.transaction.IllegalTransactionStateException.class);
+        assertThat(calls.get()).isZero();
+
+        try (var workers = Executors.newFixedThreadPool(2)) {
+            var first = workers.submit(customerNotifications::dispatchDue);
+            try {
+                assertThat(entered.await(30, TimeUnit.SECONDS)).isTrue();
+                workers.submit(customerNotifications::dispatchDue).get(30, TimeUnit.SECONDS);
+                assertThat(calls.get()).isEqualTo(1);
+                assertThat(bookingState(order.booking())).isEqualTo("CONFIRMED");
+            } finally {
+                release.countDown();
+            }
+            first.get(30, TimeUnit.SECONDS);
+        }
+        assertThat(notificationRetryDelay(customer)).isBetween(30L, 60L);
+        customerNotifications.dispatchDue();
+        assertThat(calls.get()).isEqualTo(1);
+        for (int attempt = 2; attempt <= 5; attempt++) {
+            makeNotificationsDue(customer);
+            customerNotifications.dispatchDue();
+            if (attempt < 5) {
+                long minutes = 1L << (attempt - 1);
+                assertThat(notificationRetryDelay(customer)).isBetween(minutes * 60 - 30, minutes * 60);
+            }
+        }
+        customerNotifications.dispatchDue();
+        assertThat(calls.get()).isEqualTo(5);
+        assertThat(deliveryStatuses(customer)).containsExactly("BOOKING_CONFIRMATION:FAILED");
+        assertThat(notificationMetric("PENDING", "PROVIDER_UNAVAILABLE") - retriesBefore).isEqualTo(4);
+        assertThat(notificationMetric("FAILED", "PROVIDER_UNAVAILABLE") - failuresBefore).isEqualTo(1);
+        assertThat(bookingState(order.booking())).isEqualTo("CONFIRMED");
+    }
+
+    @Test
+    void expiredDeliveryLeaseCanBeReclaimedAndAnOldWorkerCannotAcknowledgeIt() {
+        postponeOtherNotifications();
+        String email = UUID.randomUUID() + "@example.test";
+        assertThat(registration.register(email, "fixture registration password")).isTrue();
+        var old = customerNotificationWork.claimNext().orElseThrow();
+        makeNotificationsDue(jdbc.queryForObject("SELECT id FROM identity.users WHERE email_normalized = ?",
+            UUID.class, email));
+        var replacement = customerNotificationWork.claimNext().orElseThrow();
+        assertThat(replacement.id()).isEqualTo(old.id());
+        assertThat(replacement.lease()).isNotEqualTo(old.lease());
+        assertThat(replacement.attempts()).isEqualTo(old.attempts() + 1);
+        var sent = com.playslot.notification.application.port.out.CustomerNotificationWork.Outcome.SENT;
+        assertThat(customerNotificationWork.finish(old, sent)).isFalse();
+        assertThat(customerNotificationWork.finish(replacement, sent)).isTrue();
+    }
+
+    private double notificationMetric(String outcome, String reason) {
+        var counter = metrics.find("playslot.notification.deliveries")
+            .tags("channel", "EMAIL", "outcome", outcome, "reason", reason).counter();
+        return counter == null ? 0 : counter.count();
+    }
+
+    private long notificationRetryDelay(UUID recipient) {
+        return jdbc.queryForObject("""
+            SELECT extract(epoch FROM next_attempt_at - statement_timestamp())::bigint
+            FROM notification.customer_deliveries WHERE recipient_id = ? AND status = 'PENDING'
+            """, Long.class, recipient);
+    }
+
+    private void makeNotificationsDue(UUID recipient) {
+        jdbc.update("""
+            UPDATE notification.customer_deliveries SET next_attempt_at = now()
+            WHERE recipient_id = ? AND status = 'PENDING'
+            """, recipient);
+    }
+
+    private void postponeOtherNotifications() {
         jdbc.update("""
             UPDATE notification.customer_deliveries SET next_attempt_at = now() + interval '1 day'
             WHERE status = 'PENDING'
             """);
+    }
+
+    @Test
+    void deliversFourTemplatesToMailpitAndRetriesRegistrationWithoutDuplicates() throws Exception {
+        postponeOtherNotifications();
         try (var inbox = new org.testcontainers.containers.GenericContainer<>(DockerImageName.parse("axllent/mailpit:v1.27.4"))
                 .withExposedPorts(1025, 8025)) {
             inbox.start();
