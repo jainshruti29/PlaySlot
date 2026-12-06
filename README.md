@@ -73,6 +73,8 @@ Commit each completed task after verification. Include its task ID when availabl
 
 The [CI workflow](.github/workflows/ci.yml) runs on pull requests and pushes to `main`. It builds and tests both modules, checks frontend lint and formatting, verifies Flyway against an empty PostgreSQL database, and scans Maven and npm dependencies for known vulnerabilities. It has no deployment jobs.
 
+The [MVP master test plan](docs/MASTER-TEST-PLAN.md) maps requirements to test evidence and tracks open launch risks.
+
 ## Project status
 
 The project has local infrastructure, a modular Spring Boot backend with Flyway and shared API conventions, and a React partner portal with a typed API client. The portal verifies connectivity through the backend health endpoint. The [low-level design](docs/architecture/lld/README.md) and [database ERD](docs/architecture/database-erd.md) describe the feature work ahead. CI covers both builds, migrations, and dependency checks.
