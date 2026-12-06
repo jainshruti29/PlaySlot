@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+import com.playslot.booking.application.port.in.ReadOwnerCalendar.State;
 import com.playslot.booking.application.port.in.ReadOwnerDashboard.Court;
 import com.playslot.booking.application.port.in.ReadOwnerDashboard.Reservation;
 import com.playslot.booking.application.port.out.OwnerDashboardStore;
@@ -61,6 +62,40 @@ class PostgresOwnerDashboard implements OwnerDashboardStore {
             """, (row, index) -> new Court(row.getObject(1, UUID.class), row.getString(2), row.getLong(3),
                 row.getLong(4), row.getLong(5), row.getBigDecimal(6).toBigIntegerExact().toString()),
             venueId, utc(from), utc(until), utc(from), utc(until));
+    }
+
+    @Override
+    public List<SlotRow> calendarSlots(UUID venueId, Instant from, Instant until, Instant asOf) {
+        return jdbc.query("""
+            SELECT c.id, c.name, s.id, s.starts_at, s.ends_at, s.status = 'ACTIVE',
+                CASE
+                    WHEN active.kind = 'BOOKED' OR EXISTS (
+                        SELECT 1 FROM booking.booking_items item JOIN booking.bookings b ON b.id = item.booking_id
+                        WHERE item.slot_id = s.id AND b.status = 'COMPLETED'
+                    ) THEN 'BOOKED'
+                    WHEN active.kind = 'HELD' THEN 'HELD'
+                    WHEN active.kind = 'MAINTENANCE' THEN 'BLOCKED'
+                END
+            FROM catalog.courts c
+            LEFT JOIN availability.slots s ON s.court_id = c.id AND s.starts_at < ? AND s.ends_at > ?
+            LEFT JOIN LATERAL (
+                SELECT claim.kind FROM booking.court_claims claim
+                WHERE claim.court_id = c.id AND claim.released_at IS NULL
+                    AND (claim.kind <> 'HELD' OR claim.hold_expires_at > ?)
+                    AND tstzrange(claim.starts_at, claim.ends_at, '[)') && tstzrange(s.starts_at, s.ends_at, '[)')
+                ORDER BY CASE claim.kind WHEN 'BOOKED' THEN 1 WHEN 'HELD' THEN 2 ELSE 3 END
+                LIMIT 1
+            ) active ON s.id IS NOT NULL
+            WHERE c.venue_id = ?
+            ORDER BY c.name, c.id, s.starts_at, s.id
+            """, (row, index) -> {
+                String state = row.getString(7);
+                var slot = row.getObject(3, UUID.class);
+                return new SlotRow(row.getObject(1, UUID.class), row.getString(2), slot,
+                    slot == null ? null : row.getObject(4, OffsetDateTime.class).toInstant(),
+                    slot == null ? null : row.getObject(5, OffsetDateTime.class).toInstant(),
+                    row.getBoolean(6), state == null ? null : State.valueOf(state));
+            }, utc(until), utc(from), utc(asOf), venueId);
     }
 
     @Override

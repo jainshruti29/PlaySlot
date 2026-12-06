@@ -88,6 +88,31 @@ export interface OwnerDashboard {
   }[];
 }
 
+export interface OwnerCalendar {
+  date: string;
+  days: number;
+  timeZone: string;
+  courts: {
+    courtId: string;
+    name: string;
+    sessions: {
+      slotId: string;
+      date: string;
+      startsAt: string;
+      endsAt: string;
+      status: 'AVAILABLE' | 'HELD' | 'BOOKED' | 'BLOCKED';
+      canBlock: boolean;
+    }[];
+  }[];
+  blocks: {
+    id: string;
+    courtId: string | null;
+    startsAt: string;
+    endsAt: string;
+    reason: string;
+  }[];
+}
+
 function object<T>(value: unknown): T {
   if (!value || typeof value !== 'object' || Array.isArray(value))
     throw new Error('Expected an object.');
@@ -164,6 +189,15 @@ export const venueApi = {
   venue: (id: string, signal?: AbortSignal) => get(partner(id), object<Venue>, signal),
   dashboard: (id: string, signal?: AbortSignal) =>
     get(partner(id) + '/dashboard', object<OwnerDashboard>, signal),
+  calendar: (id: string, date: string, days: number, signal?: AbortSignal) =>
+    session.authorized((token) =>
+      apiClient.request(partner(id) + '/calendar', {
+        headers: { Authorization: `Bearer ${token}` },
+        query: { date, days },
+        signal,
+        decode: object<OwnerCalendar>,
+      }),
+    ),
   create: (body: unknown) => command('/venues', 'POST', body, object<Venue>),
   update: (id: string, body: unknown) => command(venue(id), 'PATCH', body, object<Venue>),
   lifecycle: (id: string, body: unknown) =>

@@ -343,3 +343,19 @@ Booked slots remain in capacity if later withdrawn. Active unbooked slots
 overlapping an active maintenance claim are excluded. Holds contribute
 capacity without contributing occupied slots. The overview shows an
 empty capacity state when there are no generated bookable slots.
+
+## Owner booking calendar (PS-082)
+
+The Calendar tab reads `GET /api/v1/partner/venues/{venueId}/calendar`
+with a venue-local start date and a period of one or seven days. The
+endpoint requires an active owner membership. It reads generated court
+inventory, live holds, booked claims and scheduled closures in a
+single database snapshot. Calendar dates follow the venue time zone
+and use half-open time ranges. Expired and released holds leave capacity
+available. Scheduled closures appear even where no slots were generated.
+
+A future available slot can be blocked through the existing court-scoped
+venue closure workflow. It rechecks conflicts under the court inventory
+gate and records an audit event. Removing a block uses the existing
+closure cancellation workflow and refreshes the calendar. Historical
+slots have no block action.

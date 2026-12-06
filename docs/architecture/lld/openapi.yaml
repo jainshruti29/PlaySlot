@@ -1744,6 +1744,41 @@ paths:
           $ref: "#/components/responses/NotFound"
         "503":
           $ref: "#/components/responses/Unavailable"
+  "/partner/venues/{venueId}/calendar":
+    get:
+      tags: ["Bookings"]
+      operationId: "getOwnerCalendar"
+      description: "An active venue owner can read court inventory and scheduled blocks for a venue-local day or seven-day period."
+      parameters:
+        - name: "venueId"
+          in: "path"
+          required: true
+          schema: { type: "string", format: "uuid" }
+        - name: "date"
+          in: "query"
+          required: true
+          schema: { type: "string", format: "date" }
+        - name: "days"
+          in: "query"
+          schema: { type: "integer", enum: [1, 7], default: 1 }
+      responses:
+        "200":
+          description: "Calendar inventory and scheduled blocks."
+          headers:
+            Cache-Control:
+              schema: { const: "no-store" }
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/OwnerCalendar"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/InvalidAccessToken"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   "/partner/venues/{venueId}/dashboard":
     get:
       tags: ["Bookings"]
@@ -2226,6 +2261,44 @@ components:
         maximum: 100
         default: 20
   schemas:
+    OwnerCalendar:
+      type: "object"
+      required: [date, days, timeZone, courts, blocks]
+      properties:
+        date: { type: "string", format: "date" }
+        days: { type: "integer", enum: [1, 7] }
+        timeZone: { type: "string" }
+        courts:
+          type: "array"
+          items:
+            type: "object"
+            required: [courtId, name, sessions]
+            properties:
+              courtId: { type: "string", format: "uuid" }
+              name: { type: "string" }
+              sessions:
+                type: "array"
+                items:
+                  type: "object"
+                  required: [slotId, date, startsAt, endsAt, status, canBlock]
+                  properties:
+                    slotId: { type: "string", format: "uuid" }
+                    date: { type: "string", format: "date" }
+                    startsAt: { type: "string", format: "date-time" }
+                    endsAt: { type: "string", format: "date-time" }
+                    status: { enum: ["AVAILABLE", "HELD", "BOOKED", "BLOCKED"] }
+                    canBlock: { type: "boolean" }
+        blocks:
+          type: "array"
+          items:
+            type: "object"
+            required: [id, courtId, startsAt, endsAt, reason]
+            properties:
+              id: { type: "string", format: "uuid" }
+              courtId: { type: ["string", "null"], format: "uuid" }
+              startsAt: { type: "string", format: "date-time" }
+              endsAt: { type: "string", format: "date-time" }
+              reason: { type: "string" }
     OwnerDashboard:
       type: "object"
       required: [timeZone, fromDate, untilDateExclusive, asOf, currency, bookedSlots, bookableSlots, grossBookingValuePaise, courts, upcoming]

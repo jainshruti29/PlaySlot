@@ -6,6 +6,7 @@ import { session, useSession } from '../auth/session';
 import { CourtEditor, Form, VenueDetails, VenuePhotos } from './VenueEditors';
 import VenueHoursPanel from './VenueHoursPanel';
 import OwnerOverview from './OwnerOverview';
+import OwnerCalendarPanel from './OwnerCalendarPanel';
 import { venueApi } from './venueApi';
 
 function Onboarding({ actor }: { actor: string }) {
@@ -54,7 +55,7 @@ function Workspace({ actor }: { actor: string }) {
   const [selection, setSelection] = useState('');
   const [adding, setAdding] = useState(false);
   const [panel, setPanel] = useState<
-    'Overview' | 'Details' | 'Courts & sports' | 'Photos' | 'Operating hours'
+    'Overview' | 'Calendar' | 'Details' | 'Courts & sports' | 'Photos' | 'Operating hours'
   >('Details');
   const venues = useQuery({
     queryKey: ['owner-venues', actor],
@@ -186,18 +187,25 @@ function Workspace({ actor }: { actor: string }) {
             </div>
           </section>
           <nav className="venue-tabs" aria-label="Venue configuration">
-            {(['Overview', 'Details', 'Courts & sports', 'Photos', 'Operating hours'] as const).map(
-              (tab) => (
-                <Button
-                  key={tab}
-                  aria-pressed={tab === panel}
-                  variant={tab === panel ? 'contained' : 'text'}
-                  onClick={() => setPanel(tab)}
-                >
-                  {tab}
-                </Button>
-              ),
-            )}
+            {(
+              [
+                'Overview',
+                'Calendar',
+                'Details',
+                'Courts & sports',
+                'Photos',
+                'Operating hours',
+              ] as const
+            ).map((tab) => (
+              <Button
+                key={tab}
+                aria-pressed={tab === panel}
+                variant={tab === panel ? 'contained' : 'text'}
+                onClick={() => setPanel(tab)}
+              >
+                {tab}
+              </Button>
+            ))}
             <Button
               onClick={() => {
                 refresh();
@@ -209,6 +217,9 @@ function Workspace({ actor }: { actor: string }) {
           </nav>
           {panel === 'Overview' && (
             <OwnerOverview key={selected} venueId={selected} actor={actor} />
+          )}
+          {panel === 'Calendar' && (
+            <OwnerCalendarPanel key={selected} venue={venue} actor={actor} />
           )}
           {panel === 'Details' && (
             <section className="venue-panel">

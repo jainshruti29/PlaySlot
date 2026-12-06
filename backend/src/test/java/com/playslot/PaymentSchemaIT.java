@@ -177,14 +177,27 @@ class PaymentSchemaIT {
             INSERT INTO venue.venue_memberships (venue_id, user_id, venue_role, created_at, updated_at)
             VALUES (?, ?, 'OWNER', now(), now()), (?, ?, 'OWNER', now(), now())
             """, ownedVenue, owner, foreignVenue, foreignOwner);
+        UUID openSlot = UUID.randomUUID();
         jdbc.update("""
             INSERT INTO availability.slots (id, court_id, starts_at, ends_at)
             SELECT ?, court_id, ends_at, ends_at + interval '1 hour' FROM booking.bookings WHERE id = ?
-            """, UUID.randomUUID(), owned.booking());
+            """, openSlot, owned.booking());
         String token = sessionToken(owner, "PARTNER");
         String ownPath = "/api/v1/partner/venues/" + ownedVenue + "/dashboard";
         String foreignPath = "/api/v1/partner/venues/" + foreignVenue + "/dashboard";
         try (var client = HttpClient.newHttpClient()) {
+            var zone = java.time.ZoneOffset.UTC;
+            var openStart = jdbc.queryForObject("SELECT starts_at FROM availability.slots WHERE id = ?",
+                java.time.OffsetDateTime.class, openSlot).toInstant();
+            var court = jdbc.queryForObject("SELECT court_id FROM availability.slots WHERE id = ?", UUID.class, openSlot);
+            String day = openStart.minus(Duration.ofHours(1)).atZone(zone).toLocalDate().toString();
+            String calendar = ownPath.replace("/dashboard", "/calendar") + "?date=" + day;
+            assertThat(calendarStates(readPayment(client, calendar, token))).contains("HELD");
+            assertThat(calendarStates(readPayment(client, calendar + "&days=7", token)))
+                .containsExactly("HELD", "AVAILABLE");
+            assertThat(readPayment(client, calendar + "&days=2", token).statusCode()).isEqualTo(400);
+            assertThat(readPayment(client, calendar.replace(ownedVenue.toString(), foreignVenue.toString()), token)
+                .statusCode()).isEqualTo(404);
             captureEvent(client, owned, "evt_dashboardOwn081", "pay_dashboardOwn081", 1500);
             captureEvent(client, foreign, "evt_dashboardOther081", "pay_dashboardOther081", 1500);
             captureWorker.processDue();
@@ -200,13 +213,46 @@ class PaymentSchemaIT {
                 .containsExactly(owned.booking().toString());
             assertThat(readPayment(client, foreignPath, token).statusCode()).isEqualTo(404);
             assertThat(readPayment(client, ownPath, null).statusCode()).isEqualTo(401);
-            assertThat(readPayment(client, ownPath, sessionToken(foreignOwner, "CUSTOMER")).statusCode()).isEqualTo(403);
+            String outsiderToken = sessionToken(foreignOwner, "CUSTOMER");
+            assertThat(readPayment(client, ownPath, outsiderToken).statusCode()).isEqualTo(403);
+            assertThat(calendarStates(readPayment(client, calendar + "&days=7", token)))
+                .containsExactly("BOOKED", "AVAILABLE");
+            String closures = ownPath.replace("/dashboard", "/closures");
+            assertThat(createCalendarBlock(client, closures, outsiderToken, court, openStart).statusCode()).isEqualTo(403);
+            assertThat(createCalendarBlock(client, closures, token, court, openStart.minus(Duration.ofHours(1)))
+                .statusCode()).isEqualTo(409);
+            var blocked = createCalendarBlock(client, closures, token, court, openStart);
+            assertThat(blocked.statusCode()).isEqualTo(201);
+            assertThat(calendarStates(readPayment(client, calendar + "&days=7", token)))
+                .containsExactly("BOOKED", "BLOCKED");
+            String closure = JsonPath.read(blocked.body(), "$.id");
+            var remove = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + closures + "/" + closure))
+                .header("Authorization", "Bearer " + token).DELETE().build();
+            assertThat(client.send(remove, HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(204);
+            assertThat(calendarStates(readPayment(client, calendar + "&days=7", token)))
+                .containsExactly("BOOKED", "AVAILABLE");
             jdbc.update("""
                 INSERT INTO venue.venue_memberships (venue_id, user_id, venue_role, created_at, updated_at)
                 VALUES (?, ?, 'MANAGER', now(), now())
                 """, ownedVenue, foreignOwner);
             assertThat(readPayment(client, ownPath, sessionToken(foreignOwner, "PARTNER")).statusCode()).isEqualTo(404);
         }
+    }
+
+    private static List<String> calendarStates(HttpResponse<String> calendar) {
+        assertThat(calendar.statusCode()).isEqualTo(200);
+        return JsonPath.read(calendar.body(), "$.courts[*].sessions[*].status");
+    }
+
+    private HttpResponse<String> createCalendarBlock(HttpClient client, String path, String token, UUID court,
+                                                      Instant start) throws Exception {
+        String body = """
+            {"courtId":"%s","startsAt":"%s","endsAt":"%s","reason":"Fixture maintenance"}
+            """.formatted(court, start, start.plus(Duration.ofHours(1)));
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
+            .header("Authorization", "Bearer " + token).header("Content-Type", "application/json")
+            .POST(HttpRequest.BodyPublishers.ofString(body)).build();
+        return client.send(request, HttpResponse.BodyHandlers.ofString());
     }
 
     private UUID venueForBooking(UUID booking) {
