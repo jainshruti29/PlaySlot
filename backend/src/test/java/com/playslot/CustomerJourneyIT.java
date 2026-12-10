@@ -42,6 +42,10 @@ import static org.assertj.core.api.Assertions.assertThat;
     "server.address=127.0.0.1",
     "management.health.mail.enabled=false",
     "playslot.booking.expiry.enabled=false",
+    "playslot.slots.generation.enabled=true",
+    "playslot.slots.generation.horizon-days=5",
+    "playslot.slots.generation.initial-delay-ms=2500",
+    "playslot.slots.generation.delay-ms=2500",
     "playslot.outbox.scheduling-enabled=false",
     "playslot.notification.scheduling-enabled=false",
     "playslot.mail.venue-decision-scheduling-enabled=false",
@@ -78,11 +82,21 @@ class CustomerJourneyIT {
 
     @Test
     @DirtiesContext(methodMode = DirtiesContext.MethodMode.AFTER_METHOD)
-    void registeredCustomerPaysAndCancelsThroughTheBrowser() throws Exception {
+    void verifiesCustomerOwnerAndAdministratorBrowserJourneys() throws Exception {
         var date = LocalDate.now(ZoneOffset.UTC).plusDays(3);
         var court = seedVenue(date);
         var backend = "http://127.0.0.1:" + backendPort;
-        warmRegistration(backend);
+        var admin = fixtureAccount(backend, "ADMIN");
+        jdbc.update("INSERT INTO venue.onboarding_reviewers (user_id) VALUES (?)", admin.id());
+        var otherOwner = fixtureAccount(backend, "PARTNER");
+        jdbc.update("""
+            INSERT INTO venue.owner_applications (user_id, status, submitted_at, decided_at, decided_by)
+            VALUES (?, 'APPROVED', now(), now(), ?)
+            """, otherOwner.id(), admin.id());
+        jdbc.update("""
+            INSERT INTO venue.venue_memberships (venue_id, user_id, venue_role, created_at, updated_at)
+            SELECT venue_id, ?, 'OWNER', now(), now() FROM catalog.courts WHERE id = ?
+            """, otherOwner.id(), court);
         var frontend = Path.of(System.getenv().getOrDefault("PLAYSLOT_E2E_FRONTEND", "../frontend")).toAbsolutePath();
         var browser = new ProcessBuilder("node", "node_modules/@playwright/test/cli.js", "test",
             "--config", "playwright.config.mjs")
@@ -93,10 +107,14 @@ class CustomerJourneyIT {
         browser.environment().put("BACKEND_PROXY_TARGET", backend);
         browser.environment().put("PLAYSLOT_E2E_DATE", date.toString());
         browser.environment().put("PLAYSLOT_E2E_WEBHOOK_SECRET", WEBHOOK_SECRET);
+        browser.environment().put("PLAYSLOT_E2E_ADMIN_EMAIL", admin.email());
+        browser.environment().put("PLAYSLOT_E2E_ADMIN_PASSWORD", admin.password());
+        browser.environment().put("PLAYSLOT_E2E_OTHER_EMAIL", otherOwner.email());
+        browser.environment().put("PLAYSLOT_E2E_OTHER_PASSWORD", otherOwner.password());
 
         var process = browser.start();
         try {
-            assertThat(process.waitFor(210, TimeUnit.SECONDS)).as("Playwright must finish").isTrue();
+            assertThat(process.waitFor(360, TimeUnit.SECONDS)).as("Playwright must finish").isTrue();
             assertThat(process.exitValue()).as("Playwright exit status").isZero();
         } finally {
             if (process.isAlive()) {
@@ -112,16 +130,25 @@ class CustomerJourneyIT {
             Integer.class)).isEqualTo(1);
     }
 
-    private static void warmRegistration(String backend) throws Exception {
-        // Prime the first HTTP request, password hashing and persistence before the browser's request deadline.
+    private record Account(UUID id, String email, String password) {}
+
+    private Account fixtureAccount(String backend, String role) throws Exception {
+        var email = "fixture-" + UUID.randomUUID() + "@example.test";
+        var password = "fixture-" + UUID.randomUUID();
         var request = HttpRequest.newBuilder(URI.create(backend + "/api/v1/auth/register"))
             .timeout(Duration.ofSeconds(45)).header("Content-Type", "application/json")
             .POST(HttpRequest.BodyPublishers.ofString("""
-                {"email":"warmup@example.test","password":"warmup-%s"}
-                """.formatted(UUID.randomUUID()))).build();
+                {"email":"%s","password":"%s"}
+                """.formatted(email, password))).build();
         try (var client = HttpClient.newHttpClient()) {
             assertThat(client.send(request, HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(202);
         }
+        var user = jdbc.queryForObject("SELECT id FROM identity.users WHERE email_normalized = ?", UUID.class, email);
+        jdbc.update("""
+            INSERT INTO identity.user_roles (user_id, role_code, created_at, updated_at)
+            VALUES (?, ?, now(), now())
+            """, user, role);
+        return new Account(user, email, password);
     }
 
     private UUID seedVenue(LocalDate date) {
