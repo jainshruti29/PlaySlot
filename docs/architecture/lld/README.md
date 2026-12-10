@@ -2,7 +2,9 @@
 
 **Status** Draft for implementation review.
 
-This design covers Identity, Venues, Search, Slots, Bookings, Payments, and Notifications inside the Java 21 Spring Boot modular monolith. The [architecture guide](../README.md) and its ADRs govern the design. The [OpenAPI contract](openapi.yaml) defines the proposed HTTP surface. Names in the diagrams describe responsibilities and public ports that will be finalized in code. Pricing and Venue Partnerships appear as supporting ports. Settlement and Reviews are outside this design.
+This design covers Identity, Venues, Search, Slots, Bookings, Payments, and Notifications inside the Java 21 Spring Boot modular monolith. The [architecture guide](../README.md) and its ADRs govern the design. The [OpenAPI contract](openapi.yaml) describes the implemented versioned HTTP routes. The diagrams also cover planned work, including walk-in writes and customer notification history. Pricing and Venue Partnerships appear as supporting ports. Settlement and Reviews are outside this design.
+
+Run `mvn -Dtest=OpenApiContractTest,ApiConventionsTest test` from `backend/` to check the OpenAPI routes and references, selected response record fields, cursor bounds, and representative HTTP responses. The route check includes conditionally enabled Razorpay controllers. Database-backed behavior is exercised by the integration suites.
 
 ## Shared implementation contracts
 
@@ -226,7 +228,7 @@ sequenceDiagram
   participant Search as Discovery query service
   participant Redis
   participant PG as PostGIS projection
-  Client->>Search: GET /search/venues with location and filters
+  Client->>Search: GET /discovery/venues with location and optional sport
   Search->>Redis: Read query cache
   alt Fresh hit
     Redis-->>Search: Candidate page

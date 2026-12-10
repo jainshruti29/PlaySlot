@@ -1,8 +1,8 @@
 openapi: "3.1.0"
 info:
   title: "PlaySlot Core API"
-  version: "0.1.0-draft"
-  description: "Draft design contract. Requests may supply a UUID in X-Correlation-ID. The server echoes a valid UUID or generates one and returns it in the same header and in Problem responses as traceId. See the low-level design for authorization, transactions, idempotency, and failure handling."
+  version: "0.1.0"
+  description: "Implemented REST contract. Requests may supply a UUID in X-Correlation-ID. The server echoes a valid UUID or generates one and returns it in the same header and in Problem responses as traceId. See the low-level design for authorization, transactions, idempotency, and failure handling."
 servers:
   - url: "/api/v1"
     description: "Versioned base path on the PlaySlot API host."
@@ -19,6 +19,472 @@ tags:
   - name: "Notifications"
   - name: "Operations"
 paths:
+  "/auth/email-verification/request":
+    post:
+      tags: [Identity]
+      operationId: requestEmailVerification
+      description: "Accept a well-formed request uniformly, including ineligible and throttled requests."
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ChallengeEmail" }
+      responses:
+        "202":
+          description: Request accepted.
+          headers:
+            Cache-Control:
+              schema: { const: "no-store" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+  "/auth/email-verification/confirm":
+    post:
+      tags: [Identity]
+      operationId: confirmEmailVerification
+      description: "Consume a valid single-use code. Invalid, expired or already consumed codes return INVALID_CHALLENGE."
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/VerificationChallenge" }
+      responses:
+        "204":
+          description: Completed with no response body.
+          headers:
+            Cache-Control:
+              schema: { const: "no-store" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+  "/auth/password-reset/request":
+    post:
+      tags: [Identity]
+      operationId: requestPasswordReset
+      description: "Accept a well-formed request uniformly, including ineligible and throttled requests."
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ChallengeEmail" }
+      responses:
+        "202":
+          description: Request accepted.
+          headers:
+            Cache-Control:
+              schema: { const: "no-store" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+  "/auth/password-reset/confirm":
+    post:
+      tags: [Identity]
+      operationId: confirmPasswordReset
+      description: "Consume a valid single-use code. Invalid, expired or already consumed codes return INVALID_CHALLENGE."
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ResetChallenge" }
+      responses:
+        "204":
+          description: Completed with no response body.
+          headers:
+            Cache-Control:
+              schema: { const: "no-store" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+  "/discovery/venues":
+    get:
+      tags: [Search]
+      operationId: discoverVenues
+      description: "Find published venues within an inclusive radius, optionally filtered to an active court supporting the sport. Returns the first 20 results ordered by distance and venue ID. hasMore indicates additional results. There is no continuation parameter."
+      security: []
+      parameters:
+        - { $ref: "#/components/parameters/Latitude" }
+        - { $ref: "#/components/parameters/Longitude" }
+        - { $ref: "#/components/parameters/RadiusMeters" }
+        - { $ref: "#/components/parameters/DiscoverySport" }
+      responses:
+        "200":
+          description: Successful response.
+          headers:
+            Cache-Control:
+              schema: { const: "no-store" }
+          content:
+            "application/json":
+              schema: { $ref: "#/components/schemas/DiscoveryResults" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+  "/discovery/sports":
+    get:
+      tags: [Sports]
+      operationId: listPublicSports
+      description: "List enabled sports without administrator-only fields."
+      security: []
+      responses:
+        "200":
+          description: Successful response.
+          content:
+            "application/json":
+              schema: { type: array, items: { $ref: "#/components/schemas/PublicSport" } }
+  "/partner/venues/{venueId}/courts/{courtId}/price-rules/{sportId}/{effectiveFrom}":
+    put:
+      tags: [Slots]
+      operationId: configureCourtPricing
+      description: "A venue owner or manager sets a rate revision for an enabled court sport. An identical revision returns the existing record. A conflicting revision for the same date returns 409."
+      parameters:
+        - { $ref: "#/components/parameters/VenueId" }
+        - { $ref: "#/components/parameters/CourtId" }
+        - { $ref: "#/components/parameters/RateSportId" }
+        - { $ref: "#/components/parameters/RateEffectiveFrom" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RateInput" }
+      responses:
+        "200":
+          description: Successful response.
+          headers:
+            Cache-Control:
+              schema: { const: "no-store" }
+          content:
+            "application/json":
+              schema: { $ref: "#/components/schemas/RateRevision" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/InvalidAccessToken" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+  "/me/support-cases":
+    get:
+      tags: [Operations]
+      operationId: listCustomerSupportCases
+      description: "Return newest-first cases. Customer access is restricted to their own cases."
+      parameters:
+        - { $ref: "#/components/parameters/OffsetPage" }
+        - { $ref: "#/components/parameters/OffsetSize" }
+      responses:
+        "200":
+          description: Successful response.
+          headers:
+            Cache-Control:
+              schema: { const: "no-store" }
+          content:
+            "application/json":
+              schema: { $ref: "#/components/schemas/SupportCasePage" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/InvalidAccessToken" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [Operations]
+      operationId: createSupportCase
+      description: "Create or replay a support case for an owned booking. PAYMENT cases require a matching payment order ID."
+      parameters:
+        - { $ref: "#/components/parameters/SupportIdempotencyKey" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SupportCaseCreate" }
+      responses:
+        "201":
+          description: Successful response.
+          headers:
+            Cache-Control:
+              schema: { const: "no-store" }
+            Location:
+              schema: { type: string, format: uri-reference }
+          content:
+            "application/json":
+              schema: { $ref: "#/components/schemas/SupportCase" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/InvalidAccessToken" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+  "/me/support-cases/{caseId}":
+    get:
+      tags: [Operations]
+      operationId: getCustomerSupportCase
+      description: "Read case details. Customer access is restricted to their own cases."
+      parameters:
+        - { $ref: "#/components/parameters/CaseId" }
+      responses:
+        "200":
+          description: Successful response.
+          headers:
+            Cache-Control:
+              schema: { const: "no-store" }
+          content:
+            "application/json":
+              schema: { $ref: "#/components/schemas/SupportCase" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/InvalidAccessToken" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  "/me/support-cases/{caseId}/history":
+    get:
+      tags: [Operations]
+      operationId: listCustomerSupportCaseHistory
+      description: "Read newest-first history. Customer access is restricted to their own cases. Administrator actor IDs are redacted for customers."
+      parameters:
+        - { $ref: "#/components/parameters/CaseId" }
+        - { $ref: "#/components/parameters/OffsetPage" }
+        - { $ref: "#/components/parameters/OffsetSize" }
+      responses:
+        "200":
+          description: Successful response.
+          headers:
+            Cache-Control:
+              schema: { const: "no-store" }
+          content:
+            "application/json":
+              schema: { $ref: "#/components/schemas/SupportHistoryPage" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/InvalidAccessToken" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  "/me/support-cases/{caseId}/comments":
+    post:
+      tags: [Operations]
+      operationId: addCustomerSupportComment
+      description: "Append or replay a comment. Customer access is restricted to their own cases."
+      parameters:
+        - { $ref: "#/components/parameters/CaseId" }
+        - { $ref: "#/components/parameters/SupportIdempotencyKey" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SupportComment" }
+      responses:
+        "204":
+          description: Completed with no response body.
+          headers:
+            Cache-Control:
+              schema: { const: "no-store" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/InvalidAccessToken" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+  "/admin/support-cases":
+    get:
+      tags: [Operations]
+      operationId: listAdminSupportCases
+      description: "Return newest-first cases. Requires a platform administrator."
+      parameters:
+        - { $ref: "#/components/parameters/OffsetPage" }
+        - { $ref: "#/components/parameters/OffsetSize" }
+      responses:
+        "200":
+          description: Successful response.
+          headers:
+            Cache-Control:
+              schema: { const: "no-store" }
+          content:
+            "application/json":
+              schema: { $ref: "#/components/schemas/SupportCasePage" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/InvalidAccessToken" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  "/admin/support-cases/{caseId}":
+    get:
+      tags: [Operations]
+      operationId: getAdminSupportCase
+      description: "Read case details. Requires a platform administrator."
+      parameters:
+        - { $ref: "#/components/parameters/CaseId" }
+      responses:
+        "200":
+          description: Successful response.
+          headers:
+            Cache-Control:
+              schema: { const: "no-store" }
+          content:
+            "application/json":
+              schema: { $ref: "#/components/schemas/SupportCase" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/InvalidAccessToken" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  "/admin/support-cases/{caseId}/history":
+    get:
+      tags: [Operations]
+      operationId: listAdminSupportCaseHistory
+      description: "Read newest-first history. Requires a platform administrator. Administrator actor IDs are redacted for customers."
+      parameters:
+        - { $ref: "#/components/parameters/CaseId" }
+        - { $ref: "#/components/parameters/OffsetPage" }
+        - { $ref: "#/components/parameters/OffsetSize" }
+      responses:
+        "200":
+          description: Successful response.
+          headers:
+            Cache-Control:
+              schema: { const: "no-store" }
+          content:
+            "application/json":
+              schema: { $ref: "#/components/schemas/SupportHistoryPage" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/InvalidAccessToken" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  "/admin/support-cases/{caseId}/comments":
+    post:
+      tags: [Operations]
+      operationId: addAdminSupportComment
+      description: "Append or replay a comment. Requires a platform administrator."
+      parameters:
+        - { $ref: "#/components/parameters/CaseId" }
+        - { $ref: "#/components/parameters/SupportIdempotencyKey" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SupportComment" }
+      responses:
+        "204":
+          description: Completed with no response body.
+          headers:
+            Cache-Control:
+              schema: { const: "no-store" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/InvalidAccessToken" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+  "/admin/support-cases/{caseId}/status":
+    patch:
+      tags: [Operations]
+      operationId: changeSupportCaseStatus
+      description: "Apply an administrator status transition at the expected version and record it in case history."
+      parameters:
+        - { $ref: "#/components/parameters/CaseId" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SupportStatusChange" }
+      responses:
+        "200":
+          description: Successful response.
+          headers:
+            Cache-Control:
+              schema: { const: "no-store" }
+          content:
+            "application/json":
+              schema: { $ref: "#/components/schemas/SupportCase" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/InvalidAccessToken" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+  "/partner/venues/{venueId}/reports/activity":
+    get:
+      tags: [Operations]
+      operationId: getOwnerActivityReport
+      description: "Only an active owner may report on this venue, using its local time zone. The interval is half-open and spans 1 to 93 calendar days. Refunds use their verification time."
+      parameters:
+        - { $ref: "#/components/parameters/VenueId" }
+        - { $ref: "#/components/parameters/ReportFrom" }
+        - { $ref: "#/components/parameters/ReportUntil" }
+      responses:
+        "200":
+          description: Successful response.
+          headers:
+            Cache-Control:
+              schema: { const: "no-store" }
+          content:
+            "application/json":
+              schema: { $ref: "#/components/schemas/ActivityReport" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/InvalidAccessToken" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/UnprocessableReport" }
+  "/partner/venues/{venueId}/reports/activity.csv":
+    get:
+      tags: [Operations]
+      operationId: getOwnerActivityCsv
+      description: "Only an active owner may report on this venue, using its local time zone. The interval is half-open and spans 1 to 93 calendar days. Refunds use their verification time."
+      parameters:
+        - { $ref: "#/components/parameters/VenueId" }
+        - { $ref: "#/components/parameters/ReportFrom" }
+        - { $ref: "#/components/parameters/ReportUntil" }
+      responses:
+        "200":
+          description: Successful response.
+          headers:
+            Cache-Control:
+              schema: { const: "no-store" }
+            Content-Disposition:
+              description: UTF-8 attachment with formula-safe labels and TOTAL and COURT rows.
+              schema: { type: string }
+          content:
+            "text/csv":
+              schema: { type: string }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/InvalidAccessToken" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/UnprocessableReport" }
+  "/admin/reports/activity":
+    get:
+      tags: [Operations]
+      operationId: getAdminActivityReport
+      description: "Administrators may report on one venue or use UTC across the platform. The interval is half-open and spans 1 to 93 calendar days. Refunds use their verification time."
+      parameters:
+        - { $ref: "#/components/parameters/ReportVenue" }
+        - { $ref: "#/components/parameters/ReportFrom" }
+        - { $ref: "#/components/parameters/ReportUntil" }
+      responses:
+        "200":
+          description: Successful response.
+          headers:
+            Cache-Control:
+              schema: { const: "no-store" }
+          content:
+            "application/json":
+              schema: { $ref: "#/components/schemas/ActivityReport" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/InvalidAccessToken" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/UnprocessableReport" }
+  "/admin/reports/activity.csv":
+    get:
+      tags: [Operations]
+      operationId: getAdminActivityCsv
+      description: "Administrators may report on one venue or use UTC across the platform. The interval is half-open and spans 1 to 93 calendar days. Refunds use their verification time."
+      parameters:
+        - { $ref: "#/components/parameters/ReportVenue" }
+        - { $ref: "#/components/parameters/ReportFrom" }
+        - { $ref: "#/components/parameters/ReportUntil" }
+      responses:
+        "200":
+          description: Successful response.
+          headers:
+            Cache-Control:
+              schema: { const: "no-store" }
+            Content-Disposition:
+              description: UTF-8 attachment with formula-safe labels and TOTAL and COURT rows.
+              schema: { type: string }
+          content:
+            "text/csv":
+              schema: { type: string }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/InvalidAccessToken" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/UnprocessableReport" }
   "/admin/outbox":
     get:
       tags: ["Operations"]
@@ -134,6 +600,7 @@ paths:
                 const: "no-store"
         "400":
           $ref: "#/components/responses/ValidationError"
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   "/auth/login":
     post:
       tags: ["Identity"]
@@ -163,10 +630,9 @@ paths:
           $ref: "#/components/responses/ValidationError"
         "401":
           $ref: "#/components/responses/InvalidCredentials"
-        "429":
-          $ref: "#/components/responses/RateLimited"
         "503":
           $ref: "#/components/responses/Unavailable"
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   "/auth/refresh":
     post:
       tags: ["Identity"]
@@ -196,10 +662,9 @@ paths:
           $ref: "#/components/responses/ValidationError"
         "401":
           $ref: "#/components/responses/InvalidCredentials"
-        "429":
-          $ref: "#/components/responses/RateLimited"
         "503":
           $ref: "#/components/responses/Unavailable"
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   "/auth/logout":
     post:
       tags: ["Identity"]
@@ -217,10 +682,9 @@ paths:
           description: "Session ended or token already invalid."
         "400":
           $ref: "#/components/responses/ValidationError"
-        "429":
-          $ref: "#/components/responses/RateLimited"
         "503":
           $ref: "#/components/responses/Unavailable"
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   "/me":
     get:
       tags: ["Identity"]
@@ -262,6 +726,7 @@ paths:
           $ref: "#/components/responses/InvalidAccessToken"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   "/me/password":
     post:
       tags: ["Identity"]
@@ -297,6 +762,7 @@ paths:
                 $ref: "#/components/schemas/Problem"
         "401":
           $ref: "#/components/responses/InvalidAccessToken"
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   "/admin/sports":
     get:
       tags: ["Sports"]
@@ -349,6 +815,7 @@ paths:
             "application/problem+json":
               schema:
                 $ref: "#/components/schemas/Problem"
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   "/admin/sports/{sportId}":
     get:
       tags: ["Sports"]
@@ -408,6 +875,7 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
     delete:
       tags: ["Sports"]
       operationId: "disableSport"
@@ -470,6 +938,7 @@ paths:
           $ref: "#/components/responses/IdempotencyConflict"
         "503":
           $ref: "#/components/responses/Unavailable"
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   "/venues/{venueId}":
     get:
       tags: ["Venues"]
@@ -518,7 +987,7 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
-          description: "Request conflicts with current state. Codes: IDEMPOTENCY_MISMATCH, REQUEST_IN_PROGRESS, VERSION_CONFLICT."
+          description: "Request conflicts with current state. Codes: IDEMPOTENCY_MISMATCH, VERSION_CONFLICT."
           content:
             "application/problem+json":
               schema:
@@ -529,11 +998,6 @@ paths:
                     title: "Request conflicts with current state."
                     status: 409
                     code: "IDEMPOTENCY_MISMATCH"
-                REQUEST_IN_PROGRESS:
-                  value:
-                    title: "Request conflicts with current state."
-                    status: 409
-                    code: "REQUEST_IN_PROGRESS"
                 VERSION_CONFLICT:
                   value:
                     title: "Request conflicts with current state."
@@ -541,6 +1005,7 @@ paths:
                     code: "VERSION_CONFLICT"
         "503":
           $ref: "#/components/responses/Unavailable"
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   "/partner/onboarding":
     post:
       tags: ["Venues"]
@@ -617,6 +1082,7 @@ paths:
             "application/problem+json":
               schema:
                 $ref: "#/components/schemas/Problem"
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   "/partner/venues":
     get:
       tags: ["Venues"]
@@ -734,6 +1200,7 @@ paths:
           $ref: "#/components/responses/NotFound"
         "503":
           $ref: "#/components/responses/Unavailable"
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   "/admin/venues/{venueId}":
     get:
       tags: ["Venues"]
@@ -793,6 +1260,7 @@ paths:
           $ref: "#/components/responses/NotFound"
         "503":
           $ref: "#/components/responses/Unavailable"
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   "/admin/venues/{venueId}/review-history":
     get:
       tags: ["Venues"]
@@ -1001,6 +1469,7 @@ paths:
             "application/problem+json":
               schema:
                 $ref: "#/components/schemas/Problem"
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   "/partner/venues/{venueId}/hours/exceptions/{date}":
     put:
       tags: ["Venues"]
@@ -1036,6 +1505,7 @@ paths:
             "application/problem+json":
               schema:
                 $ref: "#/components/schemas/Problem"
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   "/partner/venues/{venueId}/courts/{courtId}/hours/exceptions/{date}":
     put:
       tags: ["Venues"]
@@ -1073,6 +1543,7 @@ paths:
             "application/problem+json":
               schema:
                 $ref: "#/components/schemas/Problem"
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
     delete:
       tags: ["Venues"]
       operationId: "removeCourtDateException"
@@ -1126,6 +1597,7 @@ paths:
             "application/problem+json":
               schema:
                 $ref: "#/components/schemas/Problem"
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   "/partner/venues/{venueId}/closures":
     post:
       tags: ["Venues"]
@@ -1159,6 +1631,7 @@ paths:
             "application/problem+json":
               schema:
                 $ref: "#/components/schemas/Problem"
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   "/partner/venues/{venueId}/closures/{closureId}":
     delete:
       tags: ["Venues"]
@@ -1241,10 +1714,9 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/IdempotencyConflict"
-        "422":
-          $ref: "#/components/responses/InvalidSport"
         "503":
           $ref: "#/components/responses/Unavailable"
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   "/venues/{venueId}/courts/{courtId}":
     patch:
       tags: ["Venues"]
@@ -1276,7 +1748,7 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
-          description: "Request conflicts with current state. Codes: IDEMPOTENCY_MISMATCH, REQUEST_IN_PROGRESS, VERSION_CONFLICT, COURT_HAS_CLAIMS."
+          description: "Request conflicts with current state. Codes: IDEMPOTENCY_MISMATCH, VERSION_CONFLICT, VENUE_TRANSITION_INVALID."
           content:
             "application/problem+json":
               schema:
@@ -1287,174 +1759,19 @@ paths:
                     title: "Request conflicts with current state."
                     status: 409
                     code: "IDEMPOTENCY_MISMATCH"
-                REQUEST_IN_PROGRESS:
-                  value:
-                    title: "Request conflicts with current state."
-                    status: 409
-                    code: "REQUEST_IN_PROGRESS"
                 VERSION_CONFLICT:
                   value:
                     title: "Request conflicts with current state."
                     status: 409
                     code: "VERSION_CONFLICT"
-                COURT_HAS_CLAIMS:
+                VENUE_TRANSITION_INVALID:
                   value:
                     title: "Request conflicts with current state."
                     status: 409
-                    code: "COURT_HAS_CLAIMS"
-        "422":
-          $ref: "#/components/responses/InvalidSport"
+                    code: "VENUE_TRANSITION_INVALID"
         "503":
           $ref: "#/components/responses/Unavailable"
-  "/search/venues":
-    get:
-      tags: ["Search"]
-      operationId: "searchVenues"
-      description: "Search approved and published venues with an eligible court, then apply sport, price, all requested amenities, and optional availability filters. Provide both availability endpoints or neither. The cursor is bound to the normalized query and page size."
-      security: []
-      parameters:
-        - name: "latitude"
-          in: "query"
-          required: true
-          description: "Origin latitude."
-          schema:
-            type: "number"
-            minimum: -90
-            maximum: 90
-        - name: "longitude"
-          in: "query"
-          required: true
-          description: "Origin longitude."
-          schema:
-            type: "number"
-            minimum: -180
-            maximum: 180
-        - name: "radiusMeters"
-          in: "query"
-          required: false
-          description: "Inclusive spheroidal radius in meters."
-          schema:
-            type: "integer"
-            minimum: 1
-            maximum: 50000
-            default: 10000
-        - name: "sportId"
-          in: "query"
-          required: false
-          description: "Match an enabled sport on an active court. Unknown or disabled sport IDs return no matches."
-          schema:
-            type: "string"
-            format: "uuid"
-        - name: "minPricePaise"
-          in: "query"
-          required: false
-          description: "Inclusive lower bound for the lowest qualifying 60-minute indicative offer."
-          schema:
-            type: "integer"
-            format: "int64"
-            minimum: 0
-            maximum: 9007199254740991
-            description: "Exact INR paise within JavaScript's safe integer range."
-        - name: "maxPricePaise"
-          in: "query"
-          required: false
-          description: "Inclusive upper bound for the lowest qualifying 60-minute indicative offer."
-          schema:
-            type: "integer"
-            format: "int64"
-            minimum: 0
-            maximum: 9007199254740991
-            description: "Exact INR paise within JavaScript's safe integer range."
-        - name: "amenity"
-          in: "query"
-          required: false
-          style: "form"
-          explode: true
-          description: "Repeat for each required active amenity code. All distinct values must match."
-          schema:
-            type: "array"
-            minItems: 1
-            maxItems: 20
-            items:
-              type: "string"
-              pattern: "^[A-Z][A-Z0-9_]{0,31}$"
-        - name: "sort"
-          in: "query"
-          required: false
-          description: "Price sorts place null prices last, then break ties by distance and venue ID."
-          schema:
-            type: "string"
-            enum: ["DISTANCE_ASC", "PRICE_ASC", "PRICE_DESC"]
-            default: "DISTANCE_ASC"
-        - name: "availableFrom"
-          in: "query"
-          required: false
-          description: "Inclusive availability lower bound."
-          schema:
-            type: "string"
-            format: "date-time"
-            pattern: "Z$"
-        - name: "availableTo"
-          in: "query"
-          required: false
-          description: "Exclusive availability upper bound. The window may span at most seven days and must contain a full 60-minute offer for a match."
-          schema:
-            type: "string"
-            format: "date-time"
-            pattern: "Z$"
-        - $ref: "#/components/parameters/Cursor"
-        - $ref: "#/components/parameters/PageSize"
-      responses:
-        "200":
-          description: "Nearby venue page."
-          content:
-            "application/json":
-              schema:
-                $ref: "#/components/schemas/VenueSearchPage"
-              example:
-                items:
-                  - venueId: "123e4567-e89b-12d3-a456-426614174000"
-                    name: "Example Sports Centre"
-                    distanceMeters: 840
-                    indicativePricePaise: 90000
-                    priceDurationMinutes: 60
-                    availabilityHint: "AVAILABLE"
-                    matchedAmenities: ["PARKING", "LIGHTING"]
-                nextCursor: null
-                asOf: "2027-01-02T09:00:00Z"
-        "400":
-          description: "Malformed or invalid request. Codes: VALIDATION_ERROR, INVALID_CURSOR."
-          content:
-            "application/problem+json":
-              schema:
-                $ref: "#/components/schemas/Problem"
-              examples:
-                VALIDATION_ERROR:
-                  value:
-                    title: "Malformed or invalid request."
-                    status: 400
-                    code: "VALIDATION_ERROR"
-                INVALID_CURSOR:
-                  value:
-                    title: "Malformed or invalid request."
-                    status: 400
-                    code: "INVALID_CURSOR"
-        "422":
-          description: "Input violates a domain rule. Codes: INVALID_FILTER_RANGE."
-          content:
-            "application/problem+json":
-              schema:
-                $ref: "#/components/schemas/Problem"
-              examples:
-                INVALID_FILTER_RANGE:
-                  value:
-                    title: "Input violates a domain rule."
-                    status: 422
-                    code: "INVALID_FILTER_RANGE"
-        "429":
-          $ref: "#/components/responses/RateLimited"
-        "503":
-          $ref: "#/components/responses/Unavailable"
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   "/venues/{venueId}/availability":
     get:
       tags: ["Slots"]
@@ -1554,61 +1871,6 @@ paths:
           $ref: "#/components/responses/InvalidTimeWindow"
         "503":
           $ref: "#/components/responses/Unavailable"
-  "/courts/{courtId}/maintenance-blocks":
-    post:
-      tags: ["Slots"]
-      operationId: "createMaintenanceBlock"
-      description: "A venue operator claims an interval for maintenance through Booking."
-      parameters:
-        - $ref: "#/components/parameters/CourtId"
-        - $ref: "#/components/parameters/IdempotencyKey"
-      requestBody:
-        required: true
-        content:
-          "application/json":
-            schema:
-              $ref: "#/components/schemas/MaintenanceRequest"
-      responses:
-        "201":
-          description: "Persisted maintenance claim."
-          content:
-            "application/json":
-              schema:
-                $ref: "#/components/schemas/MaintenanceBlock"
-        "400":
-          $ref: "#/components/responses/ValidationError"
-        "401":
-          $ref: "#/components/responses/InvalidAccessToken"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "409":
-          description: "Request conflicts with current state. Codes: IDEMPOTENCY_MISMATCH, REQUEST_IN_PROGRESS, SLOT_UNAVAILABLE."
-          content:
-            "application/problem+json":
-              schema:
-                $ref: "#/components/schemas/Problem"
-              examples:
-                IDEMPOTENCY_MISMATCH:
-                  value:
-                    title: "Request conflicts with current state."
-                    status: 409
-                    code: "IDEMPOTENCY_MISMATCH"
-                REQUEST_IN_PROGRESS:
-                  value:
-                    title: "Request conflicts with current state."
-                    status: 409
-                    code: "REQUEST_IN_PROGRESS"
-                SLOT_UNAVAILABLE:
-                  value:
-                    title: "Request conflicts with current state."
-                    status: 409
-                    code: "SLOT_UNAVAILABLE"
-        "422":
-          $ref: "#/components/responses/InvalidTimeWindow"
-        "503":
-          $ref: "#/components/responses/Unavailable"
   "/booking-quotes":
     post:
       tags: ["Bookings"]
@@ -1638,7 +1900,7 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
-          description: "Request conflicts with current state. Codes: IDEMPOTENCY_MISMATCH, REQUEST_IN_PROGRESS, SLOT_UNAVAILABLE."
+          description: "Request conflicts with current state. Codes: IDEMPOTENCY_MISMATCH, SLOT_UNAVAILABLE."
           content:
             "application/problem+json":
               schema:
@@ -1649,20 +1911,14 @@ paths:
                     title: "Request conflicts with current state."
                     status: 409
                     code: "IDEMPOTENCY_MISMATCH"
-                REQUEST_IN_PROGRESS:
-                  value:
-                    title: "Request conflicts with current state."
-                    status: 409
-                    code: "REQUEST_IN_PROGRESS"
                 SLOT_UNAVAILABLE:
                   value:
                     title: "Request conflicts with current state."
                     status: 409
                     code: "SLOT_UNAVAILABLE"
-        "422":
-          $ref: "#/components/responses/InvalidSlotSelection"
         "503":
           $ref: "#/components/responses/Unavailable"
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   "/bookings":
     get:
       tags: ["Bookings"]
@@ -1729,7 +1985,7 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
-          description: "Request conflicts with current state. Codes: IDEMPOTENCY_MISMATCH, REQUEST_IN_PROGRESS, SLOT_UNAVAILABLE, QUOTE_EXPIRED. Reusing a consumed quote with a new key returns QUOTE_ALREADY_USED."
+          description: "Request conflicts with current state. Codes: IDEMPOTENCY_MISMATCH, SLOT_UNAVAILABLE, QUOTE_EXPIRED. Reusing a consumed quote with a new key returns QUOTE_ALREADY_USED."
           content:
             "application/problem+json":
               schema:
@@ -1740,11 +1996,6 @@ paths:
                     title: "Request conflicts with current state."
                     status: 409
                     code: "IDEMPOTENCY_MISMATCH"
-                REQUEST_IN_PROGRESS:
-                  value:
-                    title: "Request conflicts with current state."
-                    status: 409
-                    code: "REQUEST_IN_PROGRESS"
                 SLOT_UNAVAILABLE:
                   value:
                     title: "Request conflicts with current state."
@@ -1760,65 +2011,9 @@ paths:
                     title: "Request conflicts with current state."
                     status: 409
                     code: "QUOTE_ALREADY_USED"
-        "422":
-          $ref: "#/components/responses/InvalidSlotSelection"
         "503":
           $ref: "#/components/responses/Unavailable"
-  "/courts/{courtId}/walk-ins":
-    post:
-      tags: ["Bookings"]
-      operationId: "createWalkIn"
-      description: "A venue operator claims consecutive slots for a walk-in. The server computes the price and creates a confirmed booking without a Razorpay payment."
-      parameters:
-        - $ref: "#/components/parameters/CourtId"
-        - $ref: "#/components/parameters/IdempotencyKey"
-      requestBody:
-        required: true
-        content:
-          "application/json":
-            schema:
-              $ref: "#/components/schemas/WalkInRequest"
-      responses:
-        "201":
-          description: "Confirmed walk-in."
-          content:
-            "application/json":
-              schema:
-                $ref: "#/components/schemas/Booking"
-        "400":
-          $ref: "#/components/responses/ValidationError"
-        "401":
-          $ref: "#/components/responses/InvalidAccessToken"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "409":
-          description: "Request conflicts with current state. Codes: IDEMPOTENCY_MISMATCH, REQUEST_IN_PROGRESS, SLOT_UNAVAILABLE."
-          content:
-            "application/problem+json":
-              schema:
-                $ref: "#/components/schemas/Problem"
-              examples:
-                IDEMPOTENCY_MISMATCH:
-                  value:
-                    title: "Request conflicts with current state."
-                    status: 409
-                    code: "IDEMPOTENCY_MISMATCH"
-                REQUEST_IN_PROGRESS:
-                  value:
-                    title: "Request conflicts with current state."
-                    status: 409
-                    code: "REQUEST_IN_PROGRESS"
-                SLOT_UNAVAILABLE:
-                  value:
-                    title: "Request conflicts with current state."
-                    status: 409
-                    code: "SLOT_UNAVAILABLE"
-        "422":
-          $ref: "#/components/responses/InvalidSlotSelection"
-        "503":
-          $ref: "#/components/responses/Unavailable"
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   "/bookings/{bookingId}":
     get:
       tags: ["Bookings"]
@@ -2020,6 +2215,7 @@ paths:
                     code: "CANCELLATION_NOT_ALLOWED"
         "503":
           $ref: "#/components/responses/Unavailable"
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   "/bookings/{bookingId}/payment-orders":
     post:
       tags: ["Payments"]
@@ -2058,22 +2254,12 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
-          description: "Request conflicts with current state. Codes: IDEMPOTENCY_MISMATCH, REQUEST_IN_PROGRESS, HOLD_NOT_PAYABLE."
+          description: "Request conflicts with current state. Code: HOLD_NOT_PAYABLE."
           content:
             "application/problem+json":
               schema:
                 $ref: "#/components/schemas/Problem"
               examples:
-                IDEMPOTENCY_MISMATCH:
-                  value:
-                    title: "Request conflicts with current state."
-                    status: 409
-                    code: "IDEMPOTENCY_MISMATCH"
-                REQUEST_IN_PROGRESS:
-                  value:
-                    title: "Request conflicts with current state."
-                    status: 409
-                    code: "REQUEST_IN_PROGRESS"
                 HOLD_NOT_PAYABLE:
                   value:
                     title: "Request conflicts with current state."
@@ -2254,46 +2440,7 @@ paths:
                     code: "INVALID_WEBHOOK_SIGNATURE"
         "503":
           $ref: "#/components/responses/Unavailable"
-  "/bookings/{bookingId}/notifications":
-    get:
-      tags: ["Notifications"]
-      operationId: "getBookingNotifications"
-      description: "The customer owner reads redacted notification status. An existing booking with no projected intents returns an empty page."
-      parameters:
-        - $ref: "#/components/parameters/BookingId"
-        - $ref: "#/components/parameters/Cursor"
-        - $ref: "#/components/parameters/PageSize"
-      responses:
-        "200":
-          description: "Redacted status page."
-          content:
-            "application/json":
-              schema:
-                $ref: "#/components/schemas/NotificationPage"
-              example:
-                items: []
-                nextCursor: null
-                asOf: "2027-01-02T09:00:00Z"
-        "400":
-          description: "Malformed or invalid request. Codes: INVALID_CURSOR."
-          content:
-            "application/problem+json":
-              schema:
-                $ref: "#/components/schemas/Problem"
-              examples:
-                INVALID_CURSOR:
-                  value:
-                    title: "Malformed or invalid request."
-                    status: 400
-                    code: "INVALID_CURSOR"
-        "401":
-          $ref: "#/components/responses/InvalidAccessToken"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "503":
-          $ref: "#/components/responses/Unavailable"
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
 components:
   securitySchemes:
     BearerAuth:
@@ -2349,8 +2496,7 @@ components:
       description: "Provider event deduplication identity."
       schema:
         type: "string"
-        minLength: 1
-        maxLength: 256
+        pattern: "^[A-Za-z0-9_.-]{1,160}$"
     Cursor:
       name: "cursor"
       in: "query"
@@ -2370,7 +2516,258 @@ components:
         minimum: 1
         maximum: 100
         default: 20
+    Latitude:
+      name: latitude
+      in: query
+      required: true
+      schema: { type: number, minimum: -90, maximum: 90 }
+    Longitude:
+      name: longitude
+      in: query
+      required: true
+      schema: { type: number, minimum: -180, maximum: 180 }
+    RadiusMeters:
+      name: radiusMeters
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 50000, default: 10000 }
+    DiscoverySport:
+      name: sportId
+      in: query
+      schema: { type: string, format: uuid }
+    RateSportId:
+      name: sportId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    RateEffectiveFrom:
+      name: effectiveFrom
+      in: path
+      required: true
+      schema: { type: string, format: date }
+    CaseId:
+      name: caseId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    OffsetPage:
+      name: page
+      in: query
+      schema: { type: integer, minimum: 0, maximum: 10000, default: 0 }
+    OffsetSize:
+      name: size
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+    SupportIdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema: { type: string, pattern: '^[!-~]{1,128}$' }
+    ReportVenue:
+      name: venueId
+      in: query
+      schema: { type: string, format: uuid }
+    ReportFrom:
+      name: from
+      in: query
+      required: true
+      schema: { type: string, format: date }
+    ReportUntil:
+      name: until
+      in: query
+      required: true
+      schema: { type: string, format: date }
   schemas:
+    ChallengeEmail:
+      type: object
+      required: [email]
+      additionalProperties: false
+      properties:
+        email: { type: string, format: email, maxLength: 254 }
+    VerificationChallenge:
+      type: object
+      required: [token]
+      additionalProperties: false
+      properties:
+        token: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+    ResetChallenge:
+      type: object
+      required: [token, password]
+      additionalProperties: false
+      properties:
+        token: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+        password: { type: string, minLength: 15, maxLength: 128, writeOnly: true }
+    PublicSport:
+      type: object
+      required: [id, name]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+    DiscoveryVenue:
+      type: object
+      required: [venueId, name, distanceMeters, indicativePricePaise, latitude, longitude]
+      additionalProperties: false
+      properties:
+        venueId: { type: string, format: uuid }
+        name: { type: string }
+        distanceMeters: { type: integer, format: int64, minimum: 0 }
+        indicativePricePaise: { type: [integer, "null"], minimum: 0, maximum: 9007199254740991 }
+        latitude: { type: number, minimum: -90, maximum: 90 }
+        longitude: { type: number, minimum: -180, maximum: 180 }
+    DiscoveryResults:
+      type: object
+      required: [items, hasMore]
+      additionalProperties: false
+      properties:
+        items: { type: array, maxItems: 20, items: { $ref: "#/components/schemas/DiscoveryVenue" } }
+        hasMore: { type: boolean }
+    PeakRate:
+      type: object
+      required: [isoWeekday, startMinute, endMinute, pricePaise]
+      additionalProperties: false
+      properties:
+        isoWeekday: { type: integer, minimum: 1, maximum: 7 }
+        startMinute: { type: integer, minimum: 0, maximum: 1439 }
+        endMinute: { type: integer, minimum: 1, maximum: 1440 }
+        pricePaise: { type: integer, minimum: 0, maximum: 9007199254740991 }
+    RateInput:
+      type: object
+      required: [durationMinutes, basePaise]
+      additionalProperties: false
+      properties:
+        durationMinutes: { type: integer, enum: [15, 30, 60] }
+        basePaise: { type: integer, minimum: 0, maximum: 9007199254740991 }
+        weekdayPaise: { type: [integer, "null"], minimum: 0, maximum: 9007199254740991 }
+        weekendPaise: { type: [integer, "null"], minimum: 0, maximum: 9007199254740991 }
+        peaks: { type: [array, "null"], maxItems: 96, items: { $ref: "#/components/schemas/PeakRate" } }
+    RateValues:
+      type: object
+      required: [durationMinutes, basePaise, weekdayPaise, weekendPaise, peaks]
+      additionalProperties: false
+      properties:
+        durationMinutes: { type: integer, enum: [15, 30, 60] }
+        basePaise: { type: integer, minimum: 0, maximum: 9007199254740991 }
+        weekdayPaise: { type: [integer, "null"], minimum: 0, maximum: 9007199254740991 }
+        weekendPaise: { type: [integer, "null"], minimum: 0, maximum: 9007199254740991 }
+        peaks: { type: array, maxItems: 96, items: { $ref: "#/components/schemas/PeakRate" } }
+    RateRevision:
+      type: object
+      required: [id, effectiveFrom, rates]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        effectiveFrom: { type: string, format: date }
+        rates: { $ref: "#/components/schemas/RateValues" }
+    SupportCaseCreate:
+      type: object
+      required: [bookingId, category, subject, description]
+      additionalProperties: false
+      properties:
+        bookingId: { type: string, format: uuid }
+        paymentId: { type: [string, "null"], format: uuid }
+        category: { type: string, enum: [BOOKING, PAYMENT] }
+        subject: { type: string, minLength: 1, maxLength: 120 }
+        description: { type: string, minLength: 1, maxLength: 2000 }
+      allOf:
+        - if:
+            properties: { category: { const: PAYMENT } }
+          then:
+            required: [paymentId]
+            properties: { paymentId: { type: string, format: uuid } }
+          else:
+            properties: { paymentId: { type: "null" } }
+    SupportCase:
+      type: object
+      required: [id, bookingId, paymentId, category, subject, description, status, version, createdAt, updatedAt]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        bookingId: { type: string, format: uuid }
+        paymentId: { type: [string, "null"], format: uuid }
+        category: { type: string, enum: [BOOKING, PAYMENT] }
+        subject: { type: string, minLength: 1, maxLength: 120 }
+        description: { type: string, minLength: 1, maxLength: 2000 }
+        status: { type: string, enum: [OPEN, IN_PROGRESS, RESOLVED, CLOSED] }
+        version: { type: integer, format: int64, minimum: 0 }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    SupportHistoryEntry:
+      type: object
+      required: [id, actorId, actorRole, eventType, previousStatus, newStatus, message, recordedAt]
+      additionalProperties: false
+      properties:
+        id: { type: integer, format: int64, minimum: 0 }
+        actorId: { type: [string, "null"], format: uuid }
+        actorRole: { type: string }
+        eventType: { type: string }
+        previousStatus: { type: [string, "null"] }
+        newStatus: { type: [string, "null"] }
+        message: { type: [string, "null"] }
+        recordedAt: { type: string, format: date-time }
+    SupportCasePage:
+      type: object
+      required: [items, hasNext]
+      additionalProperties: false
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/SupportCase" } }
+        hasNext: { type: boolean }
+    SupportHistoryPage:
+      type: object
+      required: [items, hasNext]
+      additionalProperties: false
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/SupportHistoryEntry" } }
+        hasNext: { type: boolean }
+    SupportComment:
+      type: object
+      required: [message]
+      additionalProperties: false
+      properties:
+        message: { type: string, minLength: 1, maxLength: 2000 }
+    SupportStatusChange:
+      type: object
+      required: [status, expectedVersion]
+      additionalProperties: false
+      properties:
+        status: { type: string, enum: [OPEN, IN_PROGRESS, RESOLVED, CLOSED] }
+        expectedVersion: { type: integer, format: int64, minimum: 0 }
+    ActivityTotals:
+      type: object
+      required: [bookings, pending, confirmed, completed, cancelled, expired, bookedSlots, bookableSlots, refunds, grossPaise, refundedPaise]
+      additionalProperties: false
+      properties:
+        bookings: { type: integer, format: int64, minimum: 0 }
+        pending: { type: integer, format: int64, minimum: 0 }
+        confirmed: { type: integer, format: int64, minimum: 0 }
+        completed: { type: integer, format: int64, minimum: 0 }
+        cancelled: { type: integer, format: int64, minimum: 0 }
+        expired: { type: integer, format: int64, minimum: 0 }
+        bookedSlots: { type: integer, format: int64, minimum: 0 }
+        bookableSlots: { type: integer, format: int64, minimum: 0 }
+        refunds: { type: integer, format: int64, minimum: 0 }
+        grossPaise: { type: string, pattern: '^[0-9]+$' }
+        refundedPaise: { type: string, pattern: '^[0-9]+$' }
+    ActivityCourt:
+      type: object
+      required: [venueId, venueName, courtId, courtName, totals]
+      additionalProperties: false
+      properties:
+        venueId: { type: string, format: uuid }
+        venueName: { type: string }
+        courtId: { type: string, format: uuid }
+        courtName: { type: string }
+        totals: { $ref: "#/components/schemas/ActivityTotals" }
+    ActivityReport:
+      type: object
+      required: [from, until, timeZone, currency, totals, courts]
+      additionalProperties: false
+      properties:
+        from: { type: string, format: date }
+        until: { type: string, format: date }
+        timeZone: { type: string }
+        currency: { const: INR }
+        totals: { $ref: "#/components/schemas/ActivityTotals" }
+        courts: { type: array, items: { $ref: "#/components/schemas/ActivityCourt" } }
     BusinessOutboxStatus:
       type: "object"
       required: [pending, failed, oldestPendingAt, failures, nextBefore]
@@ -3083,58 +3480,6 @@ components:
           minimum: 0
           maximum: 9007199254740991
       additionalProperties: false
-    VenueSummary:
-      type: "object"
-      required: ["venueId", "name", "distanceMeters", "indicativePricePaise", "priceDurationMinutes", "availabilityHint", "matchedAmenities"]
-      properties:
-        venueId:
-          type: "string"
-          format: "uuid"
-        name:
-          type: "string"
-          minLength: 1
-          maxLength: 120
-        distanceMeters:
-          type: "integer"
-          minimum: 0
-        indicativePricePaise:
-          type: ["integer", "null"]
-          format: "int64"
-          minimum: 0
-          maximum: 9007199254740991
-          description: "Lowest qualifying public base offer in exact INR paise. Null when the price is unknown."
-        priceDurationMinutes:
-          description: "Duration for the indicative price. Null when the price is unknown."
-          type: ["integer", "null"]
-          enum: [60, null]
-        matchedAmenities:
-          type: "array"
-          maxItems: 20
-          uniqueItems: true
-          description: "Active amenity codes matched from the filter. Empty when no amenities were requested."
-          items:
-            type: "string"
-            pattern: "^[A-Z][A-Z0-9_]{0,31}$"
-        availabilityHint:
-          type: "string"
-          enum: ["AVAILABLE", "UNAVAILABLE", "UNKNOWN"]
-      additionalProperties: false
-    VenueSearchPage:
-      type: "object"
-      required: ["items", "nextCursor", "asOf"]
-      properties:
-        items:
-          type: "array"
-          items:
-            $ref: "#/components/schemas/VenueSummary"
-        nextCursor:
-          type: ["string", "null"]
-          description: "Opaque continuation token, or null after the last page."
-        asOf:
-          type: "string"
-          format: "date-time"
-          pattern: "Z$"
-      additionalProperties: false
     Slot:
       type: "object"
       required: ["slotId", "startsAt", "endsAt", "sportIds", "durationMinutes", "pricePaise", "available", "status"]
@@ -3221,38 +3566,6 @@ components:
                 items:
                   $ref: "#/components/schemas/Slot"
             additionalProperties: false
-      additionalProperties: false
-    MaintenanceRequest:
-      type: "object"
-      required: ["startsAt", "endsAt"]
-      properties:
-        startsAt:
-          type: "string"
-          format: "date-time"
-          pattern: "Z$"
-        endsAt:
-          type: "string"
-          format: "date-time"
-          pattern: "Z$"
-      additionalProperties: false
-    MaintenanceBlock:
-      type: "object"
-      required: ["claimId", "courtId", "startsAt", "endsAt"]
-      properties:
-        claimId:
-          type: "string"
-          format: "uuid"
-        courtId:
-          type: "string"
-          format: "uuid"
-        startsAt:
-          type: "string"
-          format: "date-time"
-          pattern: "Z$"
-        endsAt:
-          type: "string"
-          format: "date-time"
-          pattern: "Z$"
       additionalProperties: false
     QuoteRequest:
       type: "object"
@@ -3346,23 +3659,6 @@ components:
         quoteId:
           type: "string"
           format: "uuid"
-      additionalProperties: false
-    WalkInRequest:
-      type: "object"
-      required: ["sportId", "slotIds"]
-      properties:
-        sportId:
-          type: "string"
-          format: "uuid"
-        slotIds:
-          type: "array"
-          items:
-            type: "string"
-            format: "uuid"
-          minItems: 1
-          maxItems: 48
-          uniqueItems: true
-          description: "Consecutive slots in chronological order on one physical court."
       additionalProperties: false
     Booking:
       type: "object"
@@ -3585,44 +3881,22 @@ components:
           items:
             $ref: "#/components/schemas/RefundSummary"
       additionalProperties: false
-    NotificationView:
-      type: "object"
-      required: ["notificationId", "channel", "kind", "status", "updatedAt"]
-      properties:
-        notificationId:
-          type: "string"
-          format: "uuid"
-        channel:
-          type: "string"
-          enum: ["EMAIL", "SMS"]
-        kind:
-          type: "string"
-          enum: ["BOOKING_CONFIRMED", "BOOKING_CANCELLED", "BOOKING_REMINDER", "REFUND_UPDATED"]
-        status:
-          type: "string"
-          enum: ["QUEUED", "ACCEPTED", "DELIVERED", "RETRY_SCHEDULED", "FAILED", "UNKNOWN", "SUPPRESSED"]
-        updatedAt:
-          type: "string"
-          format: "date-time"
-          pattern: "Z$"
-      additionalProperties: false
-    NotificationPage:
-      type: "object"
-      required: ["items", "nextCursor", "asOf"]
-      properties:
-        items:
-          type: "array"
-          items:
-            $ref: "#/components/schemas/NotificationView"
-        nextCursor:
-          type: ["string", "null"]
-          description: "Opaque continuation token, or null after the last page."
-        asOf:
-          type: "string"
-          format: "date-time"
-          pattern: "Z$"
-      additionalProperties: false
   responses:
+    Conflict:
+      description: "Request conflicts with current state or a previously used operation key."
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    UnsupportedMediaType:
+      description: "The request body must use a supported content type."
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    UnprocessableReport:
+      description: "The report exceeds the court limit. Narrow the request to one venue."
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
     PaymentHistory:
       description: "Payment orders newest first, with a receipt when the booking has an applied verified capture."
       headers:
@@ -3675,24 +3949,6 @@ components:
                 title: "Authentication failed."
                 status: 401
                 code: "INVALID_CREDENTIALS"
-    RateLimited:
-      description: "Request rate exceeded. Codes: RATE_LIMITED."
-      headers:
-        Retry-After:
-          description: "Seconds to wait before retrying, when known."
-          schema:
-            type: "integer"
-            minimum: 0
-      content:
-        "application/problem+json":
-          schema:
-            $ref: "#/components/schemas/Problem"
-          examples:
-            RATE_LIMITED:
-              value:
-                title: "Request rate exceeded."
-                status: 429
-                code: "RATE_LIMITED"
     Unavailable:
       description: "Service temporarily unavailable. Codes: DEPENDENCY_UNAVAILABLE."
       headers:
@@ -3713,6 +3969,11 @@ components:
                 code: "DEPENDENCY_UNAVAILABLE"
     InvalidAccessToken:
       description: "Authentication failed. Codes: INVALID_ACCESS_TOKEN."
+      headers:
+        WWW-Authenticate:
+          schema: { const: Bearer }
+        Cache-Control:
+          schema: { const: no-store }
       content:
         "application/problem+json":
           schema:
@@ -3724,7 +3985,7 @@ components:
                 status: 401
                 code: "INVALID_ACCESS_TOKEN"
     IdempotencyConflict:
-      description: "Request conflicts with current state. Codes: IDEMPOTENCY_MISMATCH, REQUEST_IN_PROGRESS."
+      description: "Request conflicts with current state. Codes: IDEMPOTENCY_MISMATCH."
       content:
         "application/problem+json":
           schema:
@@ -3735,11 +3996,6 @@ components:
                 title: "Request conflicts with current state."
                 status: 409
                 code: "IDEMPOTENCY_MISMATCH"
-            REQUEST_IN_PROGRESS:
-              value:
-                title: "Request conflicts with current state."
-                status: 409
-                code: "REQUEST_IN_PROGRESS"
     NotFound:
       description: "Resource is absent or outside caller scope. Codes: RESOURCE_NOT_FOUND."
       content:
@@ -3764,18 +4020,6 @@ components:
                 title: "Caller lacks the required role."
                 status: 403
                 code: "FORBIDDEN"
-    InvalidSport:
-      description: "Input violates a domain rule. Codes: INVALID_SPORT."
-      content:
-        "application/problem+json":
-          schema:
-            $ref: "#/components/schemas/Problem"
-          examples:
-            INVALID_SPORT:
-              value:
-                title: "Input violates a domain rule."
-                status: 422
-                code: "INVALID_SPORT"
     InvalidTimeWindow:
       description: "Input violates a domain rule. Codes: INVALID_TIME_WINDOW."
       content:
@@ -3788,15 +4032,3 @@ components:
                 title: "Input violates a domain rule."
                 status: 422
                 code: "INVALID_TIME_WINDOW"
-    InvalidSlotSelection:
-      description: "Input violates a domain rule. Codes: INVALID_SLOT_SELECTION."
-      content:
-        "application/problem+json":
-          schema:
-            $ref: "#/components/schemas/Problem"
-          examples:
-            INVALID_SLOT_SELECTION:
-              value:
-                title: "Input violates a domain rule."
-                status: 422
-                code: "INVALID_SLOT_SELECTION"

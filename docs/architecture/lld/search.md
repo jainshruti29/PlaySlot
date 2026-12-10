@@ -1,6 +1,6 @@
 # PS-043 — Nearby venue discovery
 
-**Status** Proposed for approval. This is a design contract. The [OpenAPI specification](openapi.yaml) describes the request and response shapes, and the [venue lifecycle](venue.md) defines publication eligibility.
+The [OpenAPI specification](openapi.yaml) describes the implemented discovery endpoints, and the [venue lifecycle](venue.md) defines publication eligibility. This design also describes the planned expanded search endpoint.
 
 ## Internal query implementation
 
@@ -24,7 +24,9 @@ The discovery map and list share the same ordered venue results. The map uses Le
 
 Customers can select one of the home page's supported city centers and search without enabling browser geolocation. The browser requests device coordinates only when the customer chooses **Use my location**. The venue partner overview is at `/workspace`.
 
-`GET /api/v1/search/venues` is anonymous and returns at most one item per venue. The server applies visibility and every supplied filter before sorting and pagination.
+### Planned expanded search
+
+The proposed `GET /api/v1/search/venues` would be anonymous and return at most one item per venue. The server would apply visibility and every supplied filter before sorting and pagination.
 
 | Parameter | Semantics |
 |---|---|

@@ -14,6 +14,7 @@ import java.util.Map;
 import java.util.UUID;
 
 import com.jayway.jsonpath.JsonPath;
+import com.playslot.search.application.port.in.NearbyVenues;
 import com.playslot.shared.api.ApiProblemException;
 import com.playslot.shared.api.CursorPage;
 import com.playslot.shared.api.CursorPageRequest;
@@ -245,6 +246,40 @@ class ApiConventionsTest {
         assertThat(result.headers().firstValue("WWW-Authenticate")).contains("Bearer");
         assertThat(result.headers().firstValue("Set-Cookie")).isEmpty();
         assertProblem(get("/actuator/info"), 403, "FORBIDDEN", CORRELATION_ID);
+    }
+
+    @Test
+    void matchesDiscoveryAndProtectedReportResponsesToOpenApi() throws Exception {
+        var venue = new NearbyVenues.Venue(UUID.randomUUID(), "Sample court", 125, null, 12.9, 77.5);
+        var query = new NearbyVenues.Query(12.9, 77.5, 10000, null, 20, null);
+        org.mockito.Mockito.when(nearbyVenues.find(query)).thenReturn(new NearbyVenues.Page(List.of(venue), null));
+
+        var paths = OpenApiContractTest.object(OpenApiContractTest.specification().get("paths"));
+        var discovery = OpenApiContractTest.object(OpenApiContractTest.object(paths.get("/discovery/venues")).get("get"));
+        assertThat(discovery.get("security")).isEqualTo(List.of());
+        var response = get("/api/v1/discovery/venues?latitude=12.9&longitude=77.5");
+        assertDocumentedResponse(discovery, response, 200, "application/json");
+        Map<String, Object> payload = JsonPath.parse(response.body()).read("$");
+        assertThat(payload).containsOnlyKeys("items", "hasMore").containsEntry("hasMore", false);
+        Map<String, Object> item = JsonPath.read(response.body(), "$.items[0]");
+        assertThat(item).containsOnlyKeys("venueId", "name", "distanceMeters", "indicativePricePaise", "latitude", "longitude")
+            .containsEntry("venueId", venue.venueId().toString()).containsEntry("indicativePricePaise", null);
+        var invalid = get("/api/v1/discovery/venues?latitude=12.9&longitude=77.5&radiusMeters=50001");
+        assertDocumentedResponse(discovery, invalid, 400, "application/problem+json");
+        assertProblem(invalid, 400, "VALIDATION_ERROR", CORRELATION_ID);
+
+        var reports = OpenApiContractTest.object(OpenApiContractTest.object(paths.get("/admin/reports/activity")).get("get"));
+        assertThat(reports).doesNotContainKey("security");
+        var anonymous = get("/api/v1/admin/reports/activity?from=2030-01-01&until=2030-01-02");
+        assertDocumentedResponse(reports, anonymous, 401, "application/problem+json");
+        assertProblem(anonymous, 401, "INVALID_ACCESS_TOKEN", CORRELATION_ID);
+    }
+
+    private static void assertDocumentedResponse(Map<String, Object> operation, HttpResponse<String> response,
+                                                 int code, String mediaType) {
+        assertThat(OpenApiContractTest.object(operation.get("responses"))).containsKey(Integer.toString(code));
+        assertThat(response.statusCode()).isEqualTo(code);
+        assertThat(response.headers().firstValue("Content-Type").orElseThrow()).startsWith(mediaType);
     }
 
     @Test

@@ -57,7 +57,7 @@ Approval decisions, membership checks and version changes must share the transac
 
 | Surface | Contract |
 |---|---|
-| Public | `GET /api/v1/venues/{venueId}` returns the public projection or `404` for missing or hidden venues. `GET /api/v1/search/venues` uses the same visibility policy. Public payloads omit workflow state, versions, reviewer notes, membership and private media metadata. |
+| Public | `GET /api/v1/venues/{venueId}` returns the public projection or `404` for missing or hidden venues. `GET /api/v1/discovery/venues` uses the same visibility policy. Public payloads omit workflow state, versions, reviewer notes, membership and private media metadata. |
 | Partner | `POST /api/v1/venues` creates a draft. `GET /api/v1/partner/venues/{venueId}` gives active members the private projection. `PATCH /api/v1/venues/{venueId}` edits catalog details. `POST /api/v1/partner/venues/{venueId}/lifecycle` accepts `SUBMIT`, `PUBLISH`, or `WITHDRAW` from an active owner. |
 | Administration | `GET /api/v1/admin/venues/{venueId}` reads the review projection. `POST /api/v1/admin/venues/{venueId}/decisions` accepts `APPROVE`, `REQUEST_CHANGES`, `SUSPEND`, or `REOPEN`. Enforce both `ADMIN` and the explicit approval capability and record the audit decision. |
 
