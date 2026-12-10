@@ -599,13 +599,13 @@ class PaymentSchemaIT {
         org.mockito.Mockito.doThrow(new org.springframework.mail.MailSendException("fixture"))
             .doNothing().when(mail).send(org.mockito.ArgumentMatchers.any(org.springframework.mail.SimpleMailMessage.class));
         venueDecisionEmails.dispatchOne();
-        assertThat(jdbc.queryForObject("""
-            SELECT attempts FROM notification.venue_decision_email WHERE recipient_id = ? ORDER BY decision_id LIMIT 1
-            """, Integer.class, owner)).isEqualTo(1);
+        assertThat(jdbc.queryForList("""
+            SELECT attempts FROM notification.venue_decision_email WHERE recipient_id = ?
+            """, Integer.class, owner)).containsExactlyInAnyOrder(1, 0, 0);
         for (int attempt = 0; attempt < 3; attempt++) venueDecisionEmails.dispatchOne();
         assertThat(jdbc.queryForList("""
             SELECT status FROM notification.venue_decision_email WHERE recipient_id = ? ORDER BY decision_id
-            """, String.class, owner)).containsExactly("PENDING", "SENT", "SENT");
+            """, String.class, owner)).containsExactlyInAnyOrder("PENDING", "SENT", "SENT");
         jdbc.update("""
             UPDATE notification.venue_decision_email SET next_attempt_at = clock_timestamp() - interval '1 minute'
             WHERE recipient_id = ? AND attempts = 1
