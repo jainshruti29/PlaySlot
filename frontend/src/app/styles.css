@@ -382,8 +382,7 @@ a {
   background: #fff;
 }
 
-.workspace a:focus-visible,
-.workspace button:focus-visible {
+.workspace :is(a, button, input, select, [role='button'], [role='combobox']):focus-visible {
   outline: 2px solid #42704d;
   outline-offset: 3px;
 }

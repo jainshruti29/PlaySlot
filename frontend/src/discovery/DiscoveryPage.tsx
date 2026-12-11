@@ -34,9 +34,11 @@ export default function DiscoveryPage() {
   const [locating, setLocating] = useState(false);
   const [search, setSearch] = useState<DiscoverySearch & { label: string }>();
   const [selectedId, setSelectedId] = useState<string>();
-  const selectMarker = useCallback((id: string) => {
+  const selectMarker = useCallback((id: string, revealResult = true) => {
     setSelectedId(id);
-    document.getElementById(`discovery-result-${id}`)?.scrollIntoView({ block: 'nearest' });
+    if (revealResult) {
+      document.getElementById(`discovery-result-${id}`)?.scrollIntoView({ block: 'nearest' });
+    }
   }, []);
   const requestVersion = useRef(0);
   const locationField = useRef<HTMLSelectElement>(null);

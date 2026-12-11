@@ -172,7 +172,7 @@ export default function PaymentCheckout({
               : problem;
 
   return (
-    <Stack spacing={1} className="booking-summary" aria-label="Payment">
+    <Stack component="section" spacing={1} className="booking-summary" aria-label="Payment">
       {message && (
         <Alert severity={captured ? 'success' : problem ? 'warning' : 'info'} role="status">
           {message}

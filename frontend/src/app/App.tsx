@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import ArrowForwardRounded from '@mui/icons-material/ArrowForwardRounded';
 import AdminPanelSettingsOutlined from '@mui/icons-material/AdminPanelSettingsOutlined';
 import CalendarMonthOutlined from '@mui/icons-material/CalendarMonthOutlined';
@@ -230,6 +230,8 @@ export default function App() {
   const { profile } = useSession();
   const [menuOpen, setMenuOpen] = useState(false);
   const { pathname } = useLocation();
+  const main = useRef<HTMLElement>(null);
+  const previousPath = useRef(pathname);
   const normalizedPath = pathname.replace(/\/+$/, '') || '/';
   const currentPage = navigation.find(({ path }) => path === normalizedPath);
   const pageTitle =
@@ -245,6 +247,12 @@ export default function App() {
     document.title = `${pageTitle} | PlaySlot`;
   }, [pageTitle]);
 
+  useEffect(() => {
+    if (previousPath.current === pathname) return;
+    previousPath.current = pathname;
+    main.current?.focus();
+  }, [pathname]);
+
   return (
     <div className="workspace">
       <a className="skip-link" href="#main-content">
@@ -256,7 +264,7 @@ export default function App() {
       <Drawer
         open={menuOpen}
         onClose={() => setMenuOpen(false)}
-        slotProps={{ paper: { className: 'mobile-sidebar' } }}
+        slotProps={{ paper: { className: 'mobile-sidebar', 'aria-label': 'Workspace menu' } }}
       >
         <WorkspaceNavigation onNavigate={() => setMenuOpen(false)} />
       </Drawer>
@@ -295,7 +303,7 @@ export default function App() {
           </div>
         </header>
 
-        <main className="main-content" id="main-content" tabIndex={-1}>
+        <main ref={main} className="main-content" id="main-content" tabIndex={-1}>
           <Routes>
             <Route element={<DiscoveryLayout />}>
               <Route index element={null} />

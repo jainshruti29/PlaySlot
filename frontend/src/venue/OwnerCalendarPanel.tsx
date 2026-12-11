@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Alert,
@@ -41,6 +41,8 @@ export default function OwnerCalendarPanel({ venue, actor }: { venue: Venue; act
     endsAt: string;
   }>();
   const [reason, setReason] = useState('');
+  const blockButton = useRef<HTMLButtonElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
   const client = useQueryClient();
   const calendar = useQuery({
     queryKey: ['owner-calendar', actor, venueId, date, days],
@@ -59,6 +61,7 @@ export default function OwnerCalendarPanel({ venue, actor }: { venue: Venue; act
     onSuccess: async () => {
       setSelection(undefined);
       setReason('');
+      heading.current?.focus();
       await Promise.all([
         client.invalidateQueries({ queryKey: ['owner-calendar', actor, venueId] }),
         client.invalidateQueries({ queryKey: ['owner-dashboard', actor, venueId] }),
@@ -79,7 +82,9 @@ export default function OwnerCalendarPanel({ venue, actor }: { venue: Venue; act
   const times = (start: string, end: string) => range.formatRange(new Date(start), new Date(end));
   return (
     <section className="venue-stack" aria-labelledby="owner-calendar-title">
-      <h2 id="owner-calendar-title">Booking calendar</h2>
+      <h2 ref={heading} id="owner-calendar-title" tabIndex={-1}>
+        Booking calendar
+      </h2>
       <div className="venue-toolbar">
         <TextField
           type="date"
@@ -136,6 +141,7 @@ export default function OwnerCalendarPanel({ venue, actor }: { venue: Venue; act
           <p>{times(selection.startsAt, selection.endsAt)}</p>
           <TextField
             label="Reason"
+            autoFocus
             value={reason}
             onChange={(event) => setReason(event.target.value)}
             required
@@ -152,7 +158,10 @@ export default function OwnerCalendarPanel({ venue, actor }: { venue: Venue; act
             <Button
               type="button"
               disabled={changes.isPending}
-              onClick={() => setSelection(undefined)}
+              onClick={() => {
+                setSelection(undefined);
+                blockButton.current?.focus();
+              }}
             >
               Cancel
             </Button>
@@ -191,7 +200,8 @@ export default function OwnerCalendarPanel({ venue, actor }: { venue: Venue; act
                           <Button
                             disabled={changes.isPending}
                             aria-label={`Block ${court.name}, ${times(slot.startsAt, slot.endsAt)}`}
-                            onClick={() => {
+                            onClick={(event) => {
+                              blockButton.current = event.currentTarget;
                               changes.reset();
                               setReason('');
                               setSelection({

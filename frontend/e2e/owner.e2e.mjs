@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
+import { activateWithKeyboard, checkAccessibility } from './accessibility.mjs';
 
 const date = process.env.PLAYSLOT_E2E_DATE;
 const venueName = 'Playwright Owner Racquet Club';
@@ -101,6 +102,8 @@ test('owner configures and publishes a reviewed venue and manages its private ca
   );
   expect(approval.status()).toBe(200);
   await page.getByRole('button', { name: 'Check approval again' }).click();
+  await expect(page.getByRole('heading', { name: 'Create a venue draft' })).toBeVisible();
+  await checkAccessibility(page, 'Owner venue draft form');
 
   for (const [label, value] of [
     ['Venue name', venueName],
@@ -127,8 +130,9 @@ test('owner configures and publishes a reviewed venue and manages its private ca
   await expect(page.getByRole('button', { name: 'Publish venue' })).toHaveCount(0);
   expect((await request.get(publicVenue)).status()).toBe(404);
 
-  await page.getByRole('button', { name: 'Courts & sports' }).click();
+  await activateWithKeyboard(page, page.getByRole('button', { name: 'Courts & sports' }));
   await page.getByLabel(/^Resource name/).fill(courtName);
+  await checkAccessibility(page, 'Court and sport setup');
   await page.getByRole('checkbox', { name: 'Tennis' }).check();
   const court = await mutation(
     page,
@@ -143,7 +147,7 @@ test('owner configures and publishes a reviewed venue and manages its private ca
   } = await court.json();
   await expect(page.getByRole('heading', { name: courtName })).toBeVisible();
 
-  await page.getByRole('button', { name: 'Operating hours' }).click();
+  await activateWithKeyboard(page, page.getByRole('button', { name: 'Operating hours' }));
   await page.getByLabel(/^Effective from/).fill(date);
   await page.getByRole('combobox', { name: /^Day\b/ }).click();
   const weekday = new Intl.DateTimeFormat('en', { weekday: 'long', timeZone: 'UTC' }).format(
@@ -152,6 +156,7 @@ test('owner configures and publishes a reviewed venue and manages its private ca
   await page.getByRole('option', { name: weekday, exact: true }).click();
   await page.getByLabel(/^Opens/).fill('09:00');
   await page.getByLabel(/^Closes/).fill('11:00');
+  await checkAccessibility(page, 'Weekly operating hours');
   await mutation(
     page,
     partner + '/hours',
@@ -204,10 +209,18 @@ test('owner configures and publishes a reviewed venue and manages its private ca
   const calendar = page.getByRole('table', { name: courtName });
   const available = calendar.getByRole('button', { name: /^Block Owner Court One/ });
   await expect(available).toHaveCount(2);
-  await available.first().click();
+  await activateWithKeyboard(page, available.first());
+  const reason = page.getByRole('textbox', { name: 'Reason', exact: true });
+  await expect(reason).toBeFocused();
+  await activateWithKeyboard(page, page.getByRole('button', { name: 'Cancel', exact: true }));
+  await expect(available.first()).toBeFocused();
+  await activateWithKeyboard(page, available.first());
+  await expect(reason).toBeFocused();
+  await checkAccessibility(page, 'Owner calendar and block form');
   await page.getByLabel(/^Reason/).fill('Court maintenance');
   await page.getByRole('button', { name: 'Confirm block' }).click();
   await expect(calendar.getByText('Blocked', { exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Booking calendar' })).toBeFocused();
   expect(await availability()).toHaveLength(1);
   await page.getByRole('button', { name: 'Remove block' }).click();
   await expect(available).toHaveCount(2);
@@ -234,6 +247,7 @@ test('owner configures and publishes a reviewed venue and manages its private ca
   await page.getByLabel(/^Start date/).fill(date);
   await expect(calendar.getByText('Held', { exact: true })).toBeVisible();
   await expect(available).toHaveCount(1);
+  await checkAccessibility(page, 'Owner calendar with an active hold');
 
   const reservation = partner + '/reservations/' + bookingId;
   const ownerRead = await request.get(reservation, { headers: bearer(ownerToken) });

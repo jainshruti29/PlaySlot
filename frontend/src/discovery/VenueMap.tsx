@@ -14,7 +14,7 @@ export default function VenueMap({
 }: {
   venues: Venue[];
   selectedId: string | undefined;
-  onSelect: (id: string) => void;
+  onSelect: (id: string, revealResult?: boolean) => void;
 }) {
   const container = useRef<HTMLDivElement>(null);
   const mapInstance = useRef<LeafletMap | null>(null);
@@ -63,12 +63,23 @@ export default function VenueMap({
           iconAnchor: [17, 17],
         }),
       })
-        .on('click', () => onSelect(venue.venueId))
+        .on('click', ({ originalEvent }) =>
+          onSelect(venue.venueId, !(originalEvent instanceof KeyboardEvent)),
+        )
         .addTo(instance);
-      pin.getElement()?.setAttribute('aria-label', venue.name);
       active.set(venue.venueId, pin);
     });
     instance.fitBounds(bounds, { padding: [38, 38], maxZoom: 15, animate: false });
+    venues.forEach((venue) => {
+      const element = active.get(venue.venueId)?.getElement();
+      element?.setAttribute('aria-label', venue.name);
+      element?.addEventListener('keydown', (event) => {
+        if (event.key === ' ') {
+          event.preventDefault();
+          onSelect(venue.venueId, false);
+        }
+      });
+    });
     return () => {
       active.forEach((pin) => pin.remove());
       active.clear();
@@ -87,11 +98,7 @@ export default function VenueMap({
 
   return (
     <section id="discovery-map" className="discovery-map-panel" aria-label="Venue map">
-      <div
-        className="discovery-map"
-        ref={container}
-        aria-label="Map with selectable venue markers"
-      />
+      <div className="discovery-map" ref={container} />
       <footer>
         <span role="status">
           {tileStatus === 'loading' && 'Loading map…'}

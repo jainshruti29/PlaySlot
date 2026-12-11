@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Alert,
   Button,
@@ -196,10 +196,16 @@ function Checkout({ input, back }: { input: Selection; back: string }) {
   );
 }
 
-function BookingSummary({ booking }: { booking: Booking }) {
+function BookingSummary({
+  booking,
+  announceStatus = false,
+}: {
+  booking: Booking;
+  announceStatus?: boolean;
+}) {
   return (
     <div className="booking-summary">
-      <Chip label={labels[booking.status]} />
+      <Chip label={labels[booking.status]} role={announceStatus ? 'status' : undefined} />
       <p>{sessionTime(booking.startsAt, booking.endsAt, booking.venueTimeZone)}</p>
       <p>
         {booking.slotIds.length} {booking.slotIds.length === 1 ? 'session' : 'sessions'} ·{' '}
@@ -214,6 +220,7 @@ export function BookingDetailsPage() {
   const { profile } = useSession();
   const client = useQueryClient();
   const [confirmCancel, setConfirmCancel] = useState(false);
+  const keepBooking = useRef<HTMLButtonElement>(null);
   const detailKey = ['booking', profile?.accountId, bookingId];
   const details = useQuery({
     queryKey: detailKey,
@@ -252,7 +259,7 @@ export function BookingDetailsPage() {
       )}
       {booking && (
         <>
-          <BookingSummary booking={booking} />
+          <BookingSummary booking={booking} announceStatus />
           {seconds !== null &&
             (seconds > 0 ? (
               <Alert severity="info" role="status">
@@ -288,6 +295,7 @@ export function BookingDetailsPage() {
             open={confirmCancel}
             onClose={() => !cancel.isPending && setConfirmCancel(false)}
             aria-labelledby="cancel-booking-title"
+            slotProps={{ transition: { onEntered: () => keepBooking.current?.focus() } }}
           >
             <DialogTitle id="cancel-booking-title">Cancel this booking?</DialogTitle>
             <DialogContent>
@@ -297,7 +305,7 @@ export function BookingDetailsPage() {
             </DialogContent>
             <DialogActions>
               <Button
-                autoFocus
+                ref={keepBooking}
                 disabled={cancel.isPending}
                 onClick={() => {
                   cancel.reset();
