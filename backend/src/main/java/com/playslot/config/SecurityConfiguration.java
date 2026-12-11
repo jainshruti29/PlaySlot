@@ -9,6 +9,8 @@ import com.playslot.shared.api.ApiProblemException;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.dao.TransientDataAccessException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
@@ -20,6 +22,8 @@ import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.crypto.password.DelegatingPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.crypto.password.Pbkdf2PasswordEncoder;
+import org.springframework.security.oauth2.core.OAuth2AuthenticationException;
+import org.springframework.security.oauth2.core.OAuth2Error;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.server.resource.InvalidBearerTokenException;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
@@ -33,6 +37,7 @@ import org.springframework.web.servlet.HandlerExceptionResolver;
 @Configuration(proxyBeanMethods = false)
 @EnableMethodSecurity
 class SecurityConfiguration {
+    private static final String SESSION_STORE_UNAVAILABLE = "session_store_unavailable";
 
     @Bean
     PasswordEncoder passwordEncoder() {
@@ -65,10 +70,16 @@ class SecurityConfiguration {
         AuthenticationEntryPoint entryPoint = (request, response, exception) -> {
             ApiProblemException problem = forbidden();
             if (apiRequests.matches(request)) {
-                response.setHeader(HttpHeaders.WWW_AUTHENTICATE, "Bearer");
                 response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
-                problem = new ApiProblemException(HttpStatus.UNAUTHORIZED, "INVALID_ACCESS_TOKEN",
-                    "A valid bearer access token is required.");
+                if (exception instanceof OAuth2AuthenticationException oauth
+                    && SESSION_STORE_UNAVAILABLE.equals(oauth.getError().getErrorCode())) {
+                    problem = new ApiProblemException(HttpStatus.SERVICE_UNAVAILABLE, "DEPENDENCY_UNAVAILABLE",
+                        "Session verification is temporarily unavailable.");
+                } else {
+                    response.setHeader(HttpHeaders.WWW_AUTHENTICATE, "Bearer");
+                    problem = new ApiProblemException(HttpStatus.UNAUTHORIZED, "INVALID_ACCESS_TOKEN",
+                        "A valid bearer access token is required.");
+                }
             }
             resolver.resolveException(request, response, null, problem);
         };
@@ -85,11 +96,15 @@ class SecurityConfiguration {
             .oauth2ResourceServer(oauth -> oauth.authenticationEntryPoint(entryPoint)
                 .bearerTokenResolver(request -> requestsWithOwnAuthentication.matches(request) ? null : bearer.resolve(request))
                 .jwt(jwt -> jwt.decoder(decoder).jwtAuthenticationConverter(token -> {
-                    var roles = sessions.activeRoles(UUID.fromString(token.getSubject()),
-                        UUID.fromString(token.getClaimAsString("sid")), clock.instant())
-                        .orElseThrow(() -> new InvalidBearerTokenException("The session is invalid."));
-                    var authorities = roles.stream().map(role -> new SimpleGrantedAuthority("ROLE_" + role)).toList();
-                    return new JwtAuthenticationToken(token, authorities);
+                    try {
+                        var roles = sessions.activeRoles(UUID.fromString(token.getSubject()),
+                            UUID.fromString(token.getClaimAsString("sid")), clock.instant())
+                            .orElseThrow(() -> new InvalidBearerTokenException("The session is invalid."));
+                        var authorities = roles.stream().map(role -> new SimpleGrantedAuthority("ROLE_" + role)).toList();
+                        return new JwtAuthenticationToken(token, authorities);
+                    } catch (DataAccessResourceFailureException | TransientDataAccessException unavailable) {
+                        throw new OAuth2AuthenticationException(new OAuth2Error(SESSION_STORE_UNAVAILABLE), unavailable);
+                    }
                 })))
             .authorizeHttpRequests(requests -> requests
                 .requestMatchers(HttpMethod.GET, "/actuator/health").permitAll()

@@ -2,7 +2,7 @@ openapi: "3.1.0"
 info:
   title: "PlaySlot Core API"
   version: "0.1.0"
-  description: "Implemented REST contract. Requests may supply a UUID in X-Correlation-ID. The server echoes a valid UUID or generates one and returns it in the same header and in Problem responses as traceId. See the low-level design for authorization, transactions, idempotency, and failure handling."
+  description: "Implemented REST contract. Requests may supply a UUID in X-Correlation-ID. The server echoes a valid UUID or generates one and returns it in the same header and in Problem responses as traceId. When the session store is unavailable, bearer-authenticated requests fail closed with 503 DEPENDENCY_UNAVAILABLE. See the low-level design for authorization, transactions, idempotency, and failure handling."
 servers:
   - url: "/api/v1"
     description: "Versioned base path on the PlaySlot API host."
