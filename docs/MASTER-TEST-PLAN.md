@@ -81,6 +81,8 @@ Playwright calls the application approval and pricing APIs directly because the 
 
 ## Execution and release evidence
 
+The [PS-099 browser and responsive matrix](BROWSER-TESTING.md) expands the same fixture-backed workflows to desktop and mobile viewport profiles on Chromium, Firefox and WebKit.
+
 - On each change, run the backend from `backend/` with Java 21 and `mvn -B -ntp -Pci-migrations clean verify`. Follow CI for the disposable, empty `playslot_ci` database and Mailpit environment variables. The remaining integration suites provision their own PostgreSQL and Mailpit containers through Docker. Run `npm ci`, `npm run lint`, `npm run format:check`, `npm test` and `npm run build` from `frontend/` with a supported Node version.
 - Before a release candidate, attach the CI run and results for G01–G11 or approved scope decisions. Record revision, environment and fixture, scenario IDs, expected and observed results, and evidence location. Keep provider credentials and customer data outside evidence.
 - Keep the [engineering workflow](ENGINEERING-WORKFLOW.md) and architecture baselines authoritative. Update this matrix when a requirement, test, or release disposition changes.

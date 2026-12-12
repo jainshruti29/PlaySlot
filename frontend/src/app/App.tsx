@@ -255,7 +255,7 @@ export default function App() {
 
   return (
     <div className="workspace">
-      <a className="skip-link" href="#main-content">
+      <a className="skip-link" href="#main-content" tabIndex={0}>
         Skip to content
       </a>
       <aside className="desktop-sidebar">

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 import { activateWithKeyboard, checkAccessibility } from './accessibility.mjs';
+import { expectNoPageOverflow, openWorkspacePage } from './responsive.mjs';
 
 const date = process.env.PLAYSLOT_E2E_DATE;
 const venueName = 'Playwright Owner Racquet Club';
@@ -80,7 +81,7 @@ test('owner configures and publishes a reviewed venue and manages its private ca
   await page.getByRole('button', { name: 'Create your account' }).click();
   await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
   const ownerToken = await login(page, account);
-  await page.getByRole('link', { name: 'Venues', exact: true }).click();
+  await openWorkspacePage(page, 'Venues');
   const application = await mutation(
     page,
     '/api/v1/partner/onboarding',
@@ -91,7 +92,8 @@ test('owner configures and publishes a reviewed venue and manages its private ca
   const applicant = (await application.json()).applicantId;
   await expect(page.getByText('Application status: pending.')).toBeVisible();
 
-  const adminPage = await browser.newPage({ baseURL: test.info().project.use.baseURL });
+  const { baseURL, viewport, hasTouch } = test.info().project.use;
+  const adminPage = await browser.newPage({ baseURL, viewport, hasTouch });
   const adminToken = await login(adminPage, admin);
   const approval = await request.post(
     '/api/v1/admin/owner-applications/' + applicant + '/decisions',
@@ -104,6 +106,7 @@ test('owner configures and publishes a reviewed venue and manages its private ca
   await page.getByRole('button', { name: 'Check approval again' }).click();
   await expect(page.getByRole('heading', { name: 'Create a venue draft' })).toBeVisible();
   await checkAccessibility(page, 'Owner venue draft form');
+  await expectNoPageOverflow(page);
 
   for (const [label, value] of [
     ['Venue name', venueName],
@@ -179,7 +182,7 @@ test('owner configures and publishes a reviewed venue and manages its private ca
   await expect(page.getByText('in review', { exact: true })).toBeVisible();
   expect((await request.get(publicVenue)).status()).toBe(404);
 
-  await adminPage.getByRole('link', { name: 'Administration', exact: true }).click();
+  await openWorkspacePage(adminPage, 'Administration');
   await adminPage.getByRole('button', { name: 'Venues', exact: true }).click();
   await adminPage.getByRole('button', { name: 'Review ' + venueName }).click();
   await adminPage.getByRole('textbox', { name: 'Reason code' }).fill('FIXTURE_VERIFIED');
@@ -248,6 +251,7 @@ test('owner configures and publishes a reviewed venue and manages its private ca
   await expect(calendar.getByText('Held', { exact: true })).toBeVisible();
   await expect(available).toHaveCount(1);
   await checkAccessibility(page, 'Owner calendar with an active hold');
+  await expectNoPageOverflow(page);
 
   const reservation = partner + '/reservations/' + bookingId;
   const ownerRead = await request.get(reservation, { headers: bearer(ownerToken) });

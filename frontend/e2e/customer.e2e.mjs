@@ -1,6 +1,7 @@
 import { createHmac, randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 import { activateWithKeyboard, checkAccessibility } from './accessibility.mjs';
+import { expectNoPageOverflow, openWorkspacePage } from './responsive.mjs';
 
 const date = process.env.PLAYSLOT_E2E_DATE;
 const secret = process.env.PLAYSLOT_E2E_WEBHOOK_SECRET;
@@ -26,7 +27,6 @@ test('registered customer books, pays and cancels a discovered session', async (
   page,
   request,
 }) => {
-  test.setTimeout(180_000);
   await page.route('https://checkout.razorpay.com/v1/checkout.js', (route) =>
     route.fulfill({ contentType: 'text/javascript', body: checkout }),
   );
@@ -48,7 +48,7 @@ test('registered customer books, pays and cancels a discovered session', async (
   await page.getByLabel(/^Password/).fill(password);
   await activateWithKeyboard(page, page.getByRole('button', { name: 'Sign in', exact: true }));
   await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible();
-  await page.getByRole('link', { name: 'Discover', exact: true }).click();
+  await openWorkspacePage(page, 'Discover');
 
   await page.getByRole('combobox', { name: 'Location' }).selectOption('Bengaluru');
   await page.getByRole('button', { name: 'Tennis', exact: true }).click();
@@ -58,6 +58,7 @@ test('registered customer books, pays and cancels a discovered session', async (
   await expect(marker).toHaveAttribute('aria-pressed', 'true');
   await expect(marker).toHaveCSS('outline-style', 'solid');
   await checkAccessibility(page, 'Discovery filters and map results');
+  await expectNoPageOverflow(page);
   await activateWithKeyboard(
     page,
     page.getByRole('link', { name: 'View details for Playwright Tennis Centre' }),
@@ -66,16 +67,22 @@ test('registered customer books, pays and cancels a discovered session', async (
   await page.getByLabel('Date', { exact: true }).fill(date);
   const slot = page.getByRole('button', { name: /₹150/ });
   await expect(slot).toBeEnabled();
-  await activateWithKeyboard(page, slot, 'Space');
+  await slot.focus();
+  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press('Tab');
+  await expect(slot).toBeFocused();
+  await page.keyboard.press('Space');
   await expect(slot).toHaveAttribute('aria-pressed', 'true');
   await expect(slot).toHaveCSS('outline-style', 'solid');
   await checkAccessibility(page, 'Venue details and selected slot');
+  await expectNoPageOverflow(page);
   await activateWithKeyboard(page, page.getByRole('button', { name: 'Continue to checkout' }));
   await expect(page.getByRole('heading', { name: 'Checkout' })).toBeVisible();
   await page.getByRole('button', { name: 'Reserve sessions' }).click();
   await expect(page.getByText('Pending payment', { exact: true })).toBeVisible();
   await expect(page.getByRole('status').filter({ hasText: 'Pending payment' })).toBeVisible();
   await checkAccessibility(page, 'Pending booking and payment controls');
+  await expectNoPageOverflow(page);
   await page.getByRole('button', { name: 'Pay with Razorpay' }).click();
 
   const approve = page.getByRole('button', { name: 'Approve test payment' });
