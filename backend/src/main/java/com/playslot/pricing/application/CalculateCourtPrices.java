@@ -106,7 +106,15 @@ class CalculateCourtPrices implements PricingRules {
         if (court.isEmpty() || !court.get().eligible() || !supportsSport(court.get().venueId(), courtId, sportId)) {
             return Map.of();
         }
-        var zone = ZoneId.of(court.get().timeZone());
+        return priceScopedCells(courtId, sportId, ZoneId.of(court.get().timeZone()), cells);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Map<Cell, Line> priceScopedCells(UUID courtId, UUID sportId, ZoneId zone, List<Cell> cells) {
+        if (cells.isEmpty()) {
+            return Map.of();
+        }
         var dates = cells.stream().map(cell -> cell.startsAt().atZone(zone).toLocalDate()).sorted().toList();
         var revisions = store.effective(courtId, sportId, dates.getFirst(), dates.getLast());
         var lines = new HashMap<Cell, Line>();

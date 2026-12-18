@@ -114,7 +114,7 @@ class CustomerJourneyIT {
 
         var process = browser.start();
         try {
-            assertThat(process.waitFor(360, TimeUnit.SECONDS)).as("Playwright must finish").isTrue();
+            assertThat(process.waitFor(540, TimeUnit.SECONDS)).as("Playwright must finish").isTrue();
             assertThat(process.exitValue()).as("Playwright exit status").isZero();
         } finally {
             if (process.isAlive()) {

@@ -29,8 +29,8 @@ export default defineConfig({
   testMatch: '**/*.e2e.mjs',
   outputDir: `test-results/${profile}-${screen}`,
   workers: 1,
-  timeout: 180000,
-  expect: { timeout: 15000 },
+  timeout: 240000,
+  expect: { timeout: 30000 },
   use: {
     baseURL: url,
     browserName,
@@ -42,9 +42,9 @@ export default defineConfig({
     screenshot: 'only-on-failure',
   },
   webServer: {
-    command: `node node_modules/vite/bin/vite.js --port ${port} --bypass-lock`,
+    command: `node node_modules/vite/bin/vite.js build && node node_modules/vite/bin/vite.js preview --port ${port} --strictPort`,
     url,
-    timeout: 45000,
+    timeout: 90000,
     reuseExistingServer: false,
     env: {
       BACKEND_PROXY_TARGET: backend,

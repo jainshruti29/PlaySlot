@@ -8,6 +8,7 @@ import java.time.ZoneId;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import com.playslot.availability.application.port.in.FindAvailability;
@@ -61,17 +62,18 @@ class ReadAvailability implements FindAvailability {
         Instant horizon = lastDay.atStartOfDay(zone).toInstant();
         Instant to = requested.end().isAfter(horizon) ? horizon : requested.end();
 
+        var schedules = new HashMap<LocalDate, CourtSlotCalendar.VenueDay>();
         var results = courts.stream()
             .filter(court -> query.courtId() != null || query.sportId() == null
                 || court.sportIds().contains(query.sportId()))
             .map(court -> new Court(court.courtId(), readCourt(venue.venueId(), court, query.sportId(), zone,
-                today, lastDay, from, to, asOf, query.date()))).toList();
+                today, lastDay, from, to, asOf, query.date(), schedules))).toList();
         return new Venue(venue.venueId(), venue.timeZone(), asOf, results);
     }
 
     private List<Slot> readCourt(UUID venueId, VenueScheduleCatalog.PublicCourt court, UUID sportId, ZoneId zone,
                                 LocalDate today, LocalDate lastDay, Instant from, Instant to, Instant asOf,
-                                LocalDate requestedDate) {
+                                LocalDate requestedDate, Map<LocalDate, CourtSlotCalendar.VenueDay> schedules) {
         if (!from.isBefore(to) || (sportId != null && !court.sportIds().contains(sportId))) {
             return List.of();
         }
@@ -87,16 +89,20 @@ class ReadAvailability implements FindAvailability {
         var expected = new HashSet<Interval>();
         for (var day = date.isBefore(today) ? today : date; !day.isAfter(end) && day.isBefore(lastDay);
              day = day.plusDays(1)) {
-            expected.addAll(calendar.cells(venueId, court.courtId(), day, zone, asOf));
+            var schedule = schedules.computeIfAbsent(day, key -> calendar.schedule(venueId, key, zone));
+            expected.addAll(calendar.cells(court.courtId(), day, zone, asOf, schedule));
         }
 
         var eligible = active.stream().filter(slot -> expected.contains(slot.interval())
             && blocking.stream().noneMatch(claim -> claim.overlaps(slot.interval()))).toList();
+        if (eligible.isEmpty()) {
+            return List.of();
+        }
         var sports = sportId == null ? court.sportIds() : List.of(sportId);
         var cells = eligible.stream().map(slot -> priceCell(slot.interval())).toList();
         var prices = new HashMap<PricingRules.Cell, Long>();
         for (var sport : sports) {
-            pricing.priceCells(court.courtId(), sport, cells).forEach((cell, line) ->
+            pricing.priceScopedCells(court.courtId(), sport, zone, cells).forEach((cell, line) ->
                 prices.merge(cell, line.amountPaise(), Math::min));
         }
         return eligible.stream().map(slot -> {

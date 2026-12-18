@@ -12,6 +12,58 @@ import org.springframework.stereotype.Repository;
 @Repository
 class PostgresNearbyVenues implements NearbyVenues {
 
+    private static final String FIND_DISTANCE = """
+        WITH request AS (
+            SELECT public.ST_SetSRID(public.ST_MakePoint(:lon, :lat), 4326)::public.geography AS origin
+        ), candidates AS MATERIALIZED (
+            SELECT v.id, v.name, v.location, public.ST_Distance(v.location, r.origin, true) AS distance_m
+            FROM catalog.venues v CROSS JOIN request r
+            WHERE v.publication_state = 'PUBLISHED' AND v.approval_state = 'APPROVED'
+              AND public.ST_DWithin(v.location, r.origin, :radius, true)
+              AND EXISTS (
+                  SELECT 1 FROM catalog.courts c
+                  JOIN catalog.court_sports cs ON cs.court_id = c.id AND cs.enabled
+                  JOIN catalog.sports s ON s.id = cs.sport_id AND s.enabled
+                  WHERE c.venue_id = v.id AND c.status = 'ACTIVE'
+                    AND (CAST(:sport AS uuid) IS NULL OR s.id = CAST(:sport AS uuid))
+                    AND (CAST(:courtType AS text) IS NULL OR c.resource_type = CAST(:courtType AS text))
+              )
+              AND NOT EXISTS (
+                  SELECT 1 FROM unnest(string_to_array(:amenities, ',')) AS required(code)
+                  WHERE NOT EXISTS (
+                      SELECT 1 FROM catalog.venue_amenities va
+                      JOIN catalog.amenities a ON a.code = va.amenity_code AND a.active
+                      WHERE va.venue_id = v.id AND a.code = required.code
+                  )
+              )
+        ), page AS MATERIALIZED (
+            SELECT *, round(distance_m * 1000)::bigint AS distance_mm
+            FROM candidates
+            WHERE CAST(:afterVenue AS uuid) IS NULL
+               OR (round(distance_m * 1000)::bigint, id) > (:afterDistance, CAST(:afterVenue AS uuid))
+            ORDER BY distance_mm, id
+            LIMIT :limit
+        )
+        SELECT p.id, p.name, round(p.distance_m)::bigint AS distance_m, p.distance_mm,
+               0 AS price_missing, 0::bigint AS sort_price, offer.price_paise,
+               public.ST_Y(p.location::public.geometry) AS latitude,
+               public.ST_X(p.location::public.geometry) AS longitude
+        FROM page p
+        CROSS JOIN LATERAL (
+            SELECT min(o.price_paise) AS price_paise
+            FROM catalog.courts c
+            JOIN catalog.court_sports cs ON cs.court_id = c.id AND cs.enabled
+            JOIN catalog.sports s ON s.id = cs.sport_id AND s.enabled
+            JOIN search.indicative_offers o ON o.court_id = c.id AND o.sport_id = s.id
+            WHERE c.venue_id = p.id AND c.status = 'ACTIVE'
+              AND (CAST(:sport AS uuid) IS NULL OR s.id = CAST(:sport AS uuid))
+              AND (CAST(:courtType AS text) IS NULL OR c.resource_type = CAST(:courtType AS text))
+              AND o.starts_at BETWEEN CAST(:anchor AS timestamptz) AND CAST(:anchor AS timestamptz) + interval '167 hours'
+              AND o.fresh_until > CAST(:readAt AS timestamptz)
+        ) offer
+        ORDER BY p.distance_mm, p.id
+        """;
+
     private static final String FIND = """
         WITH request AS (
             SELECT public.ST_SetSRID(public.ST_MakePoint(:lon, :lat), 4326)::public.geography AS origin,
@@ -84,7 +136,8 @@ class PostgresNearbyVenues implements NearbyVenues {
             case PRICE_ASC -> 1;
             case PRICE_DESC -> -1;
         };
-        var rows = jdbc.sql(FIND)
+        boolean distanceOnly = priceOrder == 0 && query.minPricePaise() == null && query.maxPricePaise() == null;
+        var rows = jdbc.sql(distanceOnly ? FIND_DISTANCE : FIND)
             .param("lon", query.longitude())
             .param("lat", query.latitude())
             .param("sport", query.sportId())

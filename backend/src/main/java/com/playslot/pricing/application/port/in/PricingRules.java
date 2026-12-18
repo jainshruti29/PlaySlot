@@ -2,6 +2,7 @@ package com.playslot.pricing.application.port.in;
 
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -51,4 +52,7 @@ public interface PricingRules {
 
     /** Prices eligible cells individually. Cells without a matching rate are omitted. */
     Map<Cell, Line> priceCells(UUID courtId, UUID sportId, List<Cell> cells);
+
+    /** Prices cells after the caller has resolved a public, active court and its enabled sports in the same transaction. */
+    Map<Cell, Line> priceScopedCells(UUID courtId, UUID sportId, ZoneId zone, List<Cell> cells);
 }

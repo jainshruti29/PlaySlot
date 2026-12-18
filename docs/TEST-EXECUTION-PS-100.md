@@ -33,3 +33,35 @@ The rerun completed the load assertions. Hot-slot holds returned 12 successes an
 | High | Browser regression remains open | Chromium had an aborted sign-in request. Chrome returned HTTP 200 for login and rendered the account page after the assertion deadline. The owner scenario exceeded its overall timeout. A complete browser pass on the repaired revision is still required. |
 | Medium | Recovery, scheduler coordination and contended quote checks failed on the full attempt | Each passed a targeted rerun. The full Maven attempt remains failed and staged load evidence remains open. |
 | Low | Initial frontend chunk exceeded the Vite warning threshold | Build succeeded. Record bundle size as a performance follow-up. |
+
+## Follow-up regression
+
+- The browser harness builds the frontend before starting the preview server. This removes development compilation from the journey deadlines. Browser assertions and journey execution have separate deadlines from production HTTP requests.
+- Availability reads venue hours and closures once per local date within the repeatable-read transaction. It prices cells using the public court and enabled sports already resolved in that transaction. Court-specific exceptions, blocking claims and prices apply independently.
+- Distance-only discovery without price bounds now calculates exact PostGIS distance and pages eligible venues before reading indicative prices. Price filters and sorts still evaluate prices before pagination.
+
+The final full run used the Maven command above, with an isolated dependency cache, a disposable PostgreSQL 17/PostGIS fixture, Mailpit, Redis, direct WSL fixture routing and Chrome. The frontend passed lint, formatting, type checking and 40 Vitest tests. The production build succeeded as part of the browser harness.
+
+| Gate | Final full run |
+| --- | --- |
+| Backend unit, architecture and API contracts | 53 passed |
+| Clean migration, identity, availability and search integration | 86 passed |
+| Booking concurrency and payment/operations | 5 concurrency and 33 payment/operations tests passed |
+| Browser regression | All three Chrome Playwright checks passed against the production build |
+| Resilience | One error during startup. The restartable fixture binds its database port to Docker-host loopback, and the direct WSL route could not reach it. Flyway stopped before the restart assertions. |
+| Load correctness | Passed. The hot-slot workload recorded 12 successful holds, 84 expected conflicts and zero errors. |
+| Full Maven build | Failed with 126 of 127 Failsafe tests passing because of the resilience fixture error |
+
+The final revision passed resilience on a separate loopback run with `mvn -o -B -ntp -Pci-migrations "-Dit.test=BookingResilienceIT" -Dplayslot.resilience=true -Dtest=NoSuchUnitTest -Dsurefire.failIfNoSpecifiedTests=false verify`. Maven reported one integration test passed and build success.
+
+| Workload | Final p95 | Proposed p95 | Result in this run |
+| --- | --- | --- | --- |
+| Search, 5 km with eight clients | 638 ms | 500 ms | Above target |
+| Search, 50 km with eight clients | 172 ms | 500 ms | Within target |
+| Availability, 3 courts | 177 ms | 300 ms | Within target |
+| Availability, 24 courts | 10,160 ms | 300 ms | Above target |
+| Quote, distinct courts | 266 ms | 500 ms | Within target |
+| Hold, distinct courts | 302 ms | 500 ms | Within target |
+| Hold, hot slot | 287 ms | 500 ms | Within target |
+
+The first follow-up run measured 444 ms at 5 km and 186 ms at 50 km. The shorter-radius search measurements crossed the proposed target in opposite directions. The large availability request still issues per-court reads and has substantial tail latency. The capacity gate requires a repeatable result in an approved staging workload. The public release remains on hold pending that evidence and the other outstanding launch dispositions.
