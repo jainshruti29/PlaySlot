@@ -3,9 +3,11 @@ package com.playslot.identity.api;
 import java.util.Optional;
 import java.util.UUID;
 
+import com.playslot.identity.application.port.in.AdmitPasswordRequest;
 import com.playslot.identity.application.port.in.AuthenticateAccount;
 import com.playslot.identity.application.port.in.ManageAccountProfile;
 import com.playslot.shared.api.ApiProblemException;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
@@ -27,14 +29,21 @@ class AuthenticationController {
 
     private final AuthenticateAccount authentication;
     private final ManageAccountProfile profiles;
+    private final AdmitPasswordRequest admission;
 
-    AuthenticationController(AuthenticateAccount authentication, ManageAccountProfile profiles) {
+    AuthenticationController(AuthenticateAccount authentication, ManageAccountProfile profiles,
+                             AdmitPasswordRequest admission) {
         this.authentication = authentication;
         this.profiles = profiles;
+        this.admission = admission;
     }
 
     @PostMapping(path = "/auth/login", consumes = MediaType.APPLICATION_JSON_VALUE)
-    ResponseEntity<TokenResponse> login(@Valid @RequestBody LoginRequest request) {
+    ResponseEntity<TokenResponse> login(@Valid @RequestBody LoginRequest request, HttpServletRequest transport) {
+        if (!admission.allowLogin(request.email(), transport.getRemoteAddr())) {
+            throw new ApiProblemException(HttpStatus.TOO_MANY_REQUESTS, "AUTH_REQUEST_LIMIT",
+                "Too many authentication requests. Try again later.");
+        }
         return tokenResponse(authentication.login(request.email(), request.password()));
     }
 

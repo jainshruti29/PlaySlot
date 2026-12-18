@@ -4,6 +4,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.sql.DriverManager;
@@ -319,6 +320,39 @@ class FlywayMigrationIT {
             assertAuthFailure(me(client, pair.access()), "INVALID_ACCESS_TOKEN");
             assertAuthFailure(refresh(client, pair.refresh()), "INVALID_CREDENTIALS");
             assertThat(sessions.findByUserId(pair.userId())).hasSize(1);
+        }
+    }
+
+    @Test
+    void limitsPasswordEntryByNormalizedEmailAndResetsTheWindow() throws Exception {
+        try (var client = HttpClient.newHttpClient()) {
+            var pair = registerAndLogin(client);
+            for (int attempt = 0; attempt < 11; attempt++) {
+                assertAuthFailure(login(client, pair.email(), "incorrect password"), "INVALID_CREDENTIALS");
+            }
+            var blocked = login(client, " " + pair.email().toUpperCase(java.util.Locale.ROOT) + " ", LOGIN_PASSWORD);
+            assertThat(blocked.statusCode()).isEqualTo(429);
+            assertThat((String) JsonPath.read(blocked.body(), "$.code")).isEqualTo("AUTH_REQUEST_LIMIT");
+            assertThat(sessions.findByUserId(pair.userId())).hasSize(1);
+            assertThat(registerAndLogin(client).access()).isNotBlank();
+
+            String registration = """
+                {"email":"%s","password":"%s"}
+                """.formatted(pair.email(), LOGIN_PASSWORD);
+            for (int attempt = 0; attempt < 5; attempt++) {
+                assertThat(client.send(jsonRequest("/api/v1/auth/register", registration),
+                    HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(202);
+            }
+            var rejected = client.send(jsonRequest("/api/v1/auth/register", registration),
+                HttpResponse.BodyHandlers.ofString());
+            assertThat(rejected.statusCode()).isEqualTo(429);
+            assertThat((String) JsonPath.read(rejected.body(), "$.code")).isEqualTo("AUTH_REQUEST_LIMIT");
+
+            byte[] bucket = MessageDigest.getInstance("SHA-256").digest(
+                ("login:email:" + pair.email()).getBytes(StandardCharsets.UTF_8));
+            jdbc.update("UPDATE identity.challenge_limits SET window_started = now() - interval '30 minutes' WHERE bucket = ?",
+                bucket);
+            assertThat(login(client, pair.email(), LOGIN_PASSWORD).statusCode()).isEqualTo(200);
         }
     }
 

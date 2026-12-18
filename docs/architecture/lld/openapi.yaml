@@ -601,6 +601,7 @@ paths:
         "400":
           $ref: "#/components/responses/ValidationError"
         "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "429": { $ref: "#/components/responses/AuthRequestLimit" }
   "/auth/login":
     post:
       tags: ["Identity"]
@@ -630,6 +631,7 @@ paths:
           $ref: "#/components/responses/ValidationError"
         "401":
           $ref: "#/components/responses/InvalidCredentials"
+        "429": { $ref: "#/components/responses/AuthRequestLimit" }
         "503":
           $ref: "#/components/responses/Unavailable"
         "415": { $ref: "#/components/responses/UnsupportedMediaType" }
@@ -3882,6 +3884,11 @@ components:
             $ref: "#/components/schemas/RefundSummary"
       additionalProperties: false
   responses:
+    AuthRequestLimit:
+      description: "The source or normalized email exceeded its authentication request budget."
+      content:
+        "application/problem+json":
+          schema: { $ref: "#/components/schemas/Problem" }
     Conflict:
       description: "Request conflicts with current state or a previously used operation key."
       content:
