@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
 import java.util.concurrent.Callable;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -24,10 +25,13 @@ import java.util.stream.IntStream;
 import com.jayway.jsonpath.JsonPath;
 import com.playslot.identity.application.port.out.AccessTokens;
 import io.micrometer.core.instrument.MeterRegistry;
+import jakarta.servlet.Filter;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -79,6 +83,31 @@ class PerformanceBaselineIT {
     @Autowired private JdbcTemplate jdbc;
     @Autowired private AccessTokens accessTokens;
     @Autowired private MeterRegistry metrics;
+    @Autowired private ServerTimings serverTimings;
+
+    @TestConfiguration
+    static class TimingConfiguration {
+        @Bean
+        ServerTimings serverTimings() {
+            return new ServerTimings();
+        }
+
+        @Bean
+        Filter performanceTimingFilter(ServerTimings timings) {
+            return (request, response, chain) -> {
+                long start = System.nanoTime();
+                try {
+                    chain.doFilter(request, response);
+                } finally {
+                    timings.samples.add(System.nanoTime() - start);
+                }
+            };
+        }
+    }
+
+    static final class ServerTimings {
+        private final ConcurrentLinkedQueue<Long> samples = new ConcurrentLinkedQueue<>();
+    }
 
     @Test
     void benchmarkSearchAvailabilityAndBookingOverHttp() throws Exception {
@@ -255,6 +284,7 @@ class PerformanceBaselineIT {
     private List<Sample> measure(String name, int concurrency, int count,
                                  Iterable<List<Callable<List<Sample>>>> groups) throws Exception {
         jdbc.execute("SELECT pg_stat_statements_reset()");
+        serverTimings.samples.clear();
         var peakLocks = new AtomicInteger();
         var peakPending = new AtomicInteger();
         var observedLocks = new AtomicInteger();
@@ -300,6 +330,12 @@ class PerformanceBaselineIT {
         long successes = result.stream().filter(sample -> sample.status() >= 200 && sample.status() < 300).count();
         long conflicts = name.equals("hold-hot-slot") ? result.stream().filter(sample -> sample.status() == 409).count() : 0;
         long errors = result.size() - successes - conflicts;
+        var server = serverTimings.samples.stream().sorted().toList();
+        if (!server.isEmpty()) {
+            int p95 = (int) Math.ceil(server.size() * .95) - 1;
+            System.out.printf(Locale.ROOT, "PERF-SERVER %s samples=%d p95=%.1f%n",
+                name, server.size(), server.get(p95) / 1_000_000.0);
+        }
         System.out.printf(Locale.ROOT,
             "PERF %s clients=%d n=%d seconds=%.3f rps=%.1f p50=%.1f p95=%.1f p99=%.1f ok=%d conflicts=%d errors=%d"
                 + " lockPeak=%d lockObservations=%d polls=%d poolWaitPeak=%d%n",

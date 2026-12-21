@@ -89,3 +89,34 @@ The full run used `mvn -o -B -ntp -Pci-migrations -Dplayslot.e2e=true -Dplayslot
 The final isolated run used the same Maven profile with `-Dit.test=PerformanceBaselineIT -Dplayslot.performance=true -Dtest=NoSuchUnitTest -Dsurefire.failIfNoSpecifiedTests=false clean verify` and direct WSL database routing. Maven passed. Search was 662.3 ms p95, and 24-court availability was 310.1 ms p95. Both read workloads returned HTTP 200 for all 96 measured requests. Hot-slot holds again produced 12 successes and 84 expected conflicts.
 
 In that isolated run PostgreSQL averaged 38.25 ms for the 5 km search statement, 2.34 ms for the batched slot statement and 0.83 ms for the batched pricing statement. These are SQL means. The HTTP p95 gates remain open, and the full regression requires a clean run.
+
+## Request timing profile
+
+The load test now emits `PERF-SERVER` alongside client HTTP and PostgreSQL timings. The test-only servlet filter measures the time it spends processing each request. The eight-client request counts, payload assertions, HTTP deadlines and hot-slot invariants are the same as the earlier runs.
+
+```text
+mvn -o -B -ntp -Pci-migrations "-Dit.test=PerformanceBaselineIT" -Dplayslot.performance=true "-DargLine=-XX:StartFlightRecording=filename=target/ps100-load.jfr,settings=profile,dumponexit=true" clean verify
+jfr print --events jdk.SocketRead,jdk.SocketWrite,jdk.GarbageCollection,jdk.SafepointBegin target/ps100-load.jfr
+```
+
+| Workload | Client p95 | Servlet p95 | Target |
+| --- | ---: | ---: | --- |
+| Concurrent 5 km search | 5,085.9 ms | 5,061.1 ms | Below 500 ms |
+| Concurrent 24-court availability | 158.9 ms | 76.6 ms | Below 300 ms |
+
+Both workloads returned HTTP 200 for all 96 measured requests. The recording included a 2,114 ms safepoint-begin event and simultaneous PostgreSQL socket reads lasting roughly 1.1–1.5 seconds on multiple request workers. These events show runtime and database I/O stalls during the benchmark. The timing aggregates alone cannot attribute each search outlier to a specific event.
+
+The same-host comparison ran the existing `PerformanceBaselineIT` in the cached Java 21 Maven Linux image with host networking and disposable PostgreSQL. It stopped on an HTTP transport failure during the first search warm-up. This attempt supplied no comparable p95.
+
+The subsequent full Windows regression used `mvn -o -B -ntp -Pci-migrations -Dplayslot.e2e=true -Dplayslot.resilience=true -Dplayslot.performance=true clean verify` with the timing filter and without Flight Recording. All 53 Surefire tests and 126 of 127 Failsafe tests passed, including resilience and load correctness. Chrome failed to launch for the customer scenario. The mobile keyboard and owner journeys passed. The isolated frontend retry passed all 40 Vitest tests, ESLint, Prettier, TypeScript and the production build.
+
+| Full regression workload | Client p95 | Servlet p95 | Target |
+| --- | ---: | ---: | --- |
+| Concurrent 5 km search | 510.1 ms | 492.4 ms | Below 500 ms |
+| Concurrent 24-court availability | 363.3 ms | 204.4 ms | Below 300 ms |
+
+All 96 measured requests succeeded in each workload. Hot-slot booking returned 12 successes and 84 expected conflicts, with zero unexpected errors.
+
+The browser harness passed all three Chrome journeys on a separate run with direct WSL fixture routing. The Maven invocation selected `-Dit.test=CustomerJourneyIT -Dplayslot.e2e=true` with the `ci-migrations` profile and returned build success. The original full run still records the Chrome launch failure.
+
+A final isolated run selected `-Dit.test=PerformanceBaselineIT -Dplayslot.performance=true "-DargLine=-XX:ActiveProcessorCount=4"` with the `ci-migrations` profile and direct WSL database routing. The JVM received the smaller processor count while the workload retained eight clients. Maven and all load correctness assertions passed. Search reached 5,457.8 ms client p95 and 5,449.4 ms servlet p95. Availability reached 344.6 ms client p95 and 185.2 ms servlet p95. The processor-count experiment failed both latency targets. The performance release gates remain open.
