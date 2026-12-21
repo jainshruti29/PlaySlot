@@ -5,6 +5,8 @@ import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.HashSet;
+import java.util.HashMap;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -42,6 +44,40 @@ class PostgresSlotProjection implements SlotProjection {
                 ORDER BY effective_from DESC LIMIT 1
             ), 60)
             """, Integer.class, courtId, date);
+    }
+
+    @Override
+    public Map<UUID, Integer> durations(List<UUID> courts, LocalDate date) {
+        return namedJdbc.query("""
+            SELECT DISTINCT ON (court_id) court_id, duration_minutes
+            FROM availability.court_slot_grids
+            WHERE court_id IN (:courts) AND effective_from <= :date
+            ORDER BY court_id, effective_from DESC
+            """, Map.of("courts", courts, "date", date), rows -> {
+                var result = new HashMap<UUID, Integer>();
+                while (rows.next()) {
+                    result.put(rows.getObject(1, UUID.class), rows.getInt(2));
+                }
+                return result;
+            });
+    }
+
+    @Override
+    public Map<UUID, List<StoredSlot>> active(List<UUID> courts, Instant from, Instant to) {
+        return namedJdbc.query("""
+            SELECT court_id, id, starts_at, ends_at FROM availability.slots
+            WHERE court_id IN (:courts) AND status = 'ACTIVE' AND starts_at >= :from AND ends_at <= :to
+            ORDER BY court_id, starts_at, id
+            """, Map.of("courts", courts, "from", utc(from), "to", utc(to)), rows -> {
+                var result = new HashMap<UUID, List<StoredSlot>>();
+                while (rows.next()) {
+                    result.computeIfAbsent(rows.getObject(1, UUID.class), ignored -> new ArrayList<>())
+                        .add(new StoredSlot(rows.getObject(2, UUID.class),
+                            new Interval(rows.getObject(3, OffsetDateTime.class).toInstant(),
+                                rows.getObject(4, OffsetDateTime.class).toInstant())));
+                }
+                return result;
+            });
     }
 
     @Override

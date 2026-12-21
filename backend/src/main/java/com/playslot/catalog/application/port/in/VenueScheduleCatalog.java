@@ -3,6 +3,7 @@ package com.playslot.catalog.application.port.in;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -24,6 +25,7 @@ public interface VenueScheduleCatalog {
     boolean hasException(UUID venue, LocalDate date);
     List<Window> hours(UUID venue, LocalDate date, boolean exception);
     Optional<List<Window>> courtException(UUID court, LocalDate date);
+    Map<UUID, List<Window>> courtExceptions(List<UUID> courts, LocalDate date);
     void putCourtException(UUID court, LocalDate date, List<Window> windows);
     boolean deleteCourtException(UUID court, LocalDate date);
     boolean changeZone(UUID venue, String zone);

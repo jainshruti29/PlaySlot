@@ -65,3 +65,27 @@ The final revision passed resilience on a separate loopback run with `mvn -o -B 
 | Hold, hot slot | 287 ms | 500 ms | Within target |
 
 The first follow-up run measured 444 ms at 5 km and 186 ms at 50 km. The shorter-radius search measurements crossed the proposed target in opposite directions. The large availability request still issues per-court reads and has substantial tail latency. The capacity gate requires a repeatable result in an approved staging workload. The public release remains on hold pending that evidence and the other outstanding launch dispositions.
+
+## Venue availability batching and distance search
+
+Venue availability now fetches inventory, active claims, court exceptions, grid durations and effective price revisions in batches scoped to the selected courts. PostgreSQL reads share the existing repeatable-read transaction. Empty court exceptions remain distinguishable from absent exceptions, and a single-court date request can still use the versioned Redis projection. Booking writes retain their database locking and overlap checks.
+
+Distance-only first pages without price filters probe an inner radius. The query uses exact PostGIS distance and the normal eligibility filters. It accepts the inner result only when an extra eligible venue ranks strictly inside the rounded cutoff. Otherwise the original requested radius supplies the page. Cursor requests use the original radius.
+
+The first isolated load run, before the inner-radius search change, measured 546.0 ms p95 for 5 km search and 305.6 ms for 24-court availability. PostgreSQL recorded 96 batched inventory reads and 96 batched pricing reads for 96 large-venue requests. The existing eight-client fixture asserts 288 slots in warm-up responses and requires HTTP 200 throughout the read workload.
+
+### 21 December 2026 regression
+
+The full run used `mvn -o -B -ntp -Pci-migrations -Dplayslot.e2e=true -Dplayslot.resilience=true -Dplayslot.performance=true clean verify` with disposable PostGIS, Mailpit and Redis on Windows and WSL. The same frontend commands listed above passed lint, formatting, TypeScript, production build and 40 Vitest tests.
+
+| Gate | Result |
+| --- | --- |
+| Backend unit, architecture and API contracts | 53 passed |
+| Full backend integration and browser suite | 121 of 127 passed. Resilience got HTTP 503 on the initial quote. The browser customer and mobile checks passed, and the owner check timed out after approval. Four identity and catalog integration cases hit HTTP timeouts involving Mailpit or registration and login. |
+| Load correctness | Passed. 12 hot-slot holds succeeded, 84 returned the expected conflict, and zero returned unexpected errors. |
+| 5 km search p95 | 624.9 ms against a target below 500 ms |
+| 24-court availability p95 | 1,032.8 ms against a target below 300 ms |
+
+The final isolated run used the same Maven profile with `-Dit.test=PerformanceBaselineIT -Dplayslot.performance=true -Dtest=NoSuchUnitTest -Dsurefire.failIfNoSpecifiedTests=false clean verify` and direct WSL database routing. Maven passed. Search was 662.3 ms p95, and 24-court availability was 310.1 ms p95. Both read workloads returned HTTP 200 for all 96 measured requests. Hot-slot holds again produced 12 successes and 84 expected conflicts.
+
+In that isolated run PostgreSQL averaged 38.25 ms for the 5 km search statement, 2.34 ms for the batched slot statement and 0.83 ms for the batched pricing statement. These are SQL means. The HTTP p95 gates remain open, and the full regression requires a clean run.

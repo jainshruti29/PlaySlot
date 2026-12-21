@@ -19,6 +19,7 @@ public interface PricingRules {
     record Revision(UUID id, LocalDate effectiveFrom, Rates rates) {}
 
     record Cell(Instant startsAt, Instant endsAt) {}
+    record CourtSport(UUID courtId, UUID sportId) {}
 
     enum RateKind { BASE, WEEKDAY, WEEKEND, PEAK }
 
@@ -55,4 +56,5 @@ public interface PricingRules {
 
     /** Prices cells after the caller has resolved a public, active court and its enabled sports in the same transaction. */
     Map<Cell, Line> priceScopedCells(UUID courtId, UUID sportId, ZoneId zone, List<Cell> cells);
+    Map<CourtSport, Map<Cell, Line>> priceScopedCells(ZoneId zone, Map<CourtSport, List<Cell>> selections);
 }

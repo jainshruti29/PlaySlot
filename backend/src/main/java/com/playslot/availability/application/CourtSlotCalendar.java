@@ -5,6 +5,7 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 import com.playslot.availability.application.port.out.SlotProjection;
@@ -42,25 +43,32 @@ class CourtSlotCalendar {
     }
 
     List<SlotGrid.Interval> cells(UUID courtId, LocalDate date, ZoneId zone, Instant asOf, VenueDay schedule) {
+        return cells(courtId, date, zone, asOf, schedule, calendar.courtException(courtId, date),
+            slots.durationMinutes(courtId, date));
+    }
+
+    List<SlotGrid.Interval> cells(UUID courtId, LocalDate date, ZoneId zone, Instant asOf, VenueDay schedule,
+                                  Optional<List<VenueScheduleCatalog.Window>> exception, int duration) {
         if (!day(date, zone).start().isBefore(day(date, zone).end())) {
             return List.of();
         }
-        var windows = windows(courtId, date, schedule.hours());
+        var windows = windows(schedule.hours(), exception);
         if (windows.isEmpty()) {
             return List.of();
         }
         var closures = schedule.closures().stream()
             .filter(closure -> closure.courtId() == null || closure.courtId().equals(courtId))
             .map(closure -> new SlotGrid.Interval(closure.startsAt(), closure.endsAt())).toList();
-        return SlotGrid.cells(date, zone, slots.durationMinutes(courtId, date), windows, closures, asOf);
+        return SlotGrid.cells(date, zone, duration, windows, closures, asOf);
     }
 
     List<SlotGrid.Window> windows(UUID venueId, UUID courtId, LocalDate date) {
-        return windows(courtId, date, calendar.hours(venueId, date, calendar.hasException(venueId, date)));
+        return windows(calendar.hours(venueId, date, calendar.hasException(venueId, date)),
+            calendar.courtException(courtId, date));
     }
 
-    private List<SlotGrid.Window> windows(UUID courtId, LocalDate date, List<VenueScheduleCatalog.Window> venueHours) {
-        var exception = calendar.courtException(courtId, date);
+    private List<SlotGrid.Window> windows(List<VenueScheduleCatalog.Window> venueHours,
+                                          Optional<List<VenueScheduleCatalog.Window>> exception) {
         if (exception.isEmpty()) {
             return venueHours.stream().map(window -> new SlotGrid.Window(window.startMinute(), window.endMinute()))
                 .toList();

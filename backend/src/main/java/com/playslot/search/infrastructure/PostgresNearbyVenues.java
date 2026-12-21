@@ -3,6 +3,7 @@ package com.playslot.search.infrastructure;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.UUID;
 
 import com.playslot.search.application.port.in.NearbyVenues;
@@ -137,7 +138,24 @@ class PostgresNearbyVenues implements NearbyVenues {
             case PRICE_DESC -> -1;
         };
         boolean distanceOnly = priceOrder == 0 && query.minPricePaise() == null && query.maxPricePaise() == null;
-        var rows = jdbc.sql(distanceOnly ? FIND_DISTANCE : FIND)
+        List<Match> rows;
+        if (distanceOnly && after == null && query.radiusMeters() >= 5_000) {
+            int innerRadius = Math.min(5_000, query.radiusMeters() / 2);
+            rows = read(query, after, readAt, anchor, priceOrder, FIND_DISTANCE, innerRadius);
+            // An extra row strictly inside the rounded boundary proves that the outer ring cannot change this page.
+            if (rows.size() > query.limit()
+                && rows.getLast().position().distanceMillimeters() < innerRadius * 1_000L) {
+                return page(rows, query.limit());
+            }
+        }
+        rows = read(query, after, readAt, anchor, priceOrder, distanceOnly ? FIND_DISTANCE : FIND,
+            query.radiusMeters());
+        return page(rows, query.limit());
+    }
+
+    private List<Match> read(Query query, Position after, Instant readAt, Instant anchor,
+                             int priceOrder, String sql, int radius) {
+        return jdbc.sql(sql)
             .param("lon", query.longitude())
             .param("lat", query.latitude())
             .param("sport", query.sportId())
@@ -146,7 +164,7 @@ class PostgresNearbyVenues implements NearbyVenues {
             .param("readAt", readAt.atOffset(ZoneOffset.UTC))
             .param("minPrice", query.minPricePaise())
             .param("maxPrice", query.maxPricePaise())
-            .param("radius", query.radiusMeters())
+            .param("radius", radius)
             .param("amenities", String.join(",", query.amenities()))
             .param("priceOrder", priceOrder)
             .param("afterMissing", after == null ? -1 : after.priceMissing())
@@ -161,8 +179,11 @@ class PostgresNearbyVenues implements NearbyVenues {
                 return new Match(venue, new Position(rs.getInt("price_missing"), rs.getLong("sort_price"),
                     rs.getLong("distance_mm"), id, anchor));
             }).list();
-        var items = rows.stream().limit(query.limit()).map(Match::venue).toList();
-        Position next = rows.size() > query.limit() ? rows.get(query.limit() - 1).position() : null;
+    }
+
+    private static Page page(List<Match> rows, int limit) {
+        var items = rows.stream().limit(limit).map(Match::venue).toList();
+        Position next = rows.size() > limit ? rows.get(limit - 1).position() : null;
         return new Page(items, next);
     }
 

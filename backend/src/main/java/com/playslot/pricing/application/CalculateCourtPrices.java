@@ -117,6 +117,26 @@ class CalculateCourtPrices implements PricingRules {
         }
         var dates = cells.stream().map(cell -> cell.startsAt().atZone(zone).toLocalDate()).sorted().toList();
         var revisions = store.effective(courtId, sportId, dates.getFirst(), dates.getLast());
+        return priceCells(zone, cells, revisions);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Map<CourtSport, Map<Cell, Line>> priceScopedCells(ZoneId zone, Map<CourtSport, List<Cell>> selections) {
+        var dates = selections.values().stream().flatMap(List::stream)
+            .map(cell -> cell.startsAt().atZone(zone).toLocalDate()).sorted().toList();
+        if (dates.isEmpty()) {
+            return Map.of();
+        }
+        var courts = selections.keySet().stream().map(CourtSport::courtId).distinct().toList();
+        var sports = selections.keySet().stream().map(CourtSport::sportId).distinct().toList();
+        var revisions = store.effective(courts, sports, dates.getFirst(), dates.getLast());
+        var prices = new HashMap<CourtSport, Map<Cell, Line>>();
+        selections.forEach((key, cells) -> prices.put(key, priceCells(zone, cells, revisions.getOrDefault(key, List.of()))));
+        return prices;
+    }
+
+    private Map<Cell, Line> priceCells(ZoneId zone, List<Cell> cells, List<Revision> revisions) {
         var lines = new HashMap<Cell, Line>();
         for (var cell : cells) {
             ZonedDateTime local = cell.startsAt().atZone(zone);

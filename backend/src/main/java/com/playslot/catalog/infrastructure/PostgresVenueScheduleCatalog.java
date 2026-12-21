@@ -5,12 +5,16 @@ import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Map;
+import java.util.HashMap;
+import java.util.ArrayList;
 import java.util.Optional;
 import java.util.UUID;
 
 import com.playslot.catalog.application.port.in.VenueScheduleCatalog;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -143,6 +147,26 @@ class PostgresVenueScheduleCatalog implements VenueScheduleCatalog {
             SELECT opens_minute, closes_minute FROM catalog.court_exception_windows
             WHERE court_id = ? AND local_date = ? ORDER BY opens_minute
             """, (row, index) -> new Window(date.getDayOfWeek().getValue(), row.getInt(1), row.getInt(2)), court, date));
+    }
+
+    @Override
+    public Map<UUID, List<Window>> courtExceptions(List<UUID> courts, LocalDate date) {
+        return new NamedParameterJdbcTemplate(jdbc).query("""
+            SELECT e.court_id, w.opens_minute, w.closes_minute
+            FROM catalog.court_date_exceptions e
+            LEFT JOIN catalog.court_exception_windows w USING (court_id, local_date)
+            WHERE e.court_id IN (:courts) AND e.local_date = :date
+            ORDER BY e.court_id, w.opens_minute
+            """, Map.of("courts", courts, "date", date), rows -> {
+                var result = new HashMap<UUID, List<Window>>();
+                while (rows.next()) {
+                    var windows = result.computeIfAbsent(rows.getObject(1, UUID.class), ignored -> new ArrayList<>());
+                    if (rows.getObject(2) != null) {
+                        windows.add(new Window(date.getDayOfWeek().getValue(), rows.getInt(2), rows.getInt(3)));
+                    }
+                }
+                return result;
+            });
     }
 
     @Override
