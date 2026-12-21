@@ -1,6 +1,6 @@
 # Requirements traceability matrix
 
-All entries are **NOT EXECUTED** in this QA cycle. Requirement IDs follow the project master plan. [Baseline traceability](../MASTER-TEST-PLAN.md)
+QA-010 executed backend, API contract and migration checks. The table maps planned case IDs. Individual case acceptance remains pending until the associated evidence is recorded. Requirement IDs follow the project master plan. [Baseline traceability](../MASTER-TEST-PLAN.md)
 
 | Requirements | Planned cases | Evidence to collect |
 | --- | --- | --- |
@@ -17,3 +17,5 @@ All entries are **NOT EXECUTED** in this QA cycle. Requirement IDs follow the pr
 | MVP-17 Clients and accessibility | UX-01 | Confirm web and native Android scope, keyboard and assistive technology evidence |
 
 Walk-ins, native Android, review behavior and settlements require source and product-scope confirmation before execution. Absence from checked routes or a test inventory is an investigation lead.
+
+QA-010 supplies partial DB-01 evidence for empty-schema migration and a populated V37-to-V38 catalog upgrade. Backup restore, rollback and upgrade coverage for representative booking and payment data remain NOT EXECUTED. [QA-010 evidence](TEST_EXECUTION_REPORT.md#qa-010-build-migration-and-api-contract-checks)

@@ -9,3 +9,9 @@ No new behavior defects were confirmed during QA-000. Historical findings below 
 | QA-R03 | High | Required launch capabilities or proof of recovery may be incomplete | Determine walk-in, settlement, supported client and restore disposition against the master plan. [Launch gaps](../MASTER-TEST-PLAN.md#untested-business-risks-and-acceptance-scenarios) |
 
 For confirmed defects record ID, revision, environment, case, reproducible steps, expected/actual, evidence, severity, business impact, recommended remediation and retest status. Critical means compromised security, money, data integrity or an unusable core operation. High means a major release requirement fails or lacks a viable workaround. Medium means material degradation with a workaround. Low means limited impact.
+
+## QA-010 finding
+
+| ID | Severity | Reproduction and evidence | Impact and recommended remediation |
+| --- | --- | --- | --- |
+| QA-010-D01 | Low · Open | Run the Vite production build from `frontend/` at application baseline `9d86215`. Exit 0. The initial JavaScript chunk was 584.69 kB before gzip and 180.51 kB compressed, exceeding Vite's 500 kB warning threshold. This reproduces the earlier warning. | A larger initial download can increase startup time on slower mobile links. Measure client startup, then split the initial bundle where the measurements justify it. No behavior remediation was performed. [Execution evidence](TEST_EXECUTION_REPORT.md#qa-010-build-migration-and-api-contract-checks) |

@@ -4,7 +4,7 @@
 
 | Gate | Disposition |
 | --- | --- |
-| Reproducible build, contract and migrations | NOT EXECUTED |
+| Reproducible build, contract and migrations | QA-010 passed the backend and frontend builds, API contract suites, empty V1–V38 migration and populated V37–V38 catalog upgrade. Backup restore, rollback and a representative populated booking/payment upgrade remain open. [QA-010 evidence](TEST_EXECUTION_REPORT.md#qa-010-build-migration-and-api-contract-checks) |
 | Functional, concurrency, payment and recovery | NOT EXECUTED |
 | Security controls and staging verification | NOT EXECUTED |
 | Search, availability and hold latency | NOT EXECUTED in this cycle. Earlier p95 misses remain open. |
