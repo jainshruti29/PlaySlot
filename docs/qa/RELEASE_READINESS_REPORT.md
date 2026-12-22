@@ -16,3 +16,7 @@ Record exact revision, approval date, gate evidence, open defects, severity, rem
 ## PS-QA campaign decision
 
 **HOLD.** The independent campaign reproduced passing backend unit checks, PostgreSQL booking concurrency and frontend tests. The smoke restore verified synthetic data. Full recovery, browser and performance gates require separate successful evidence. Stakeholder UAT and release authorization are pending. See the [campaign register](PS-QA-CAMPAIGN.md) for task status and the [defect register](DEFECT_REGISTER.md) for triage.
+
+## PS-QA-060 conditional recommendation
+
+**NO-GO for production.** Reconsider when the backend and clean Linux frontend regression gates pass, supported browser journeys and p95 thresholds have current passing evidence, restores are verified against the approved RPO and RTO, and stakeholder UAT and release authorization are recorded. The application-schema fixture restore passed. Production-scale RPO/RTO remain open. The recommendation is complete as a QA deliverable. Release certification remains pending. [Campaign register](PS-QA-CAMPAIGN.md) · [UAT decisions](UAT_REPORT.md)

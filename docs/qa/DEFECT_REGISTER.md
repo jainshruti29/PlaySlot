@@ -33,3 +33,9 @@ The database port refusal, missing configuration in the temporary frontend snaps
 | PS-QA-D04 | High · Open | Fresh Linux Node container reported five discovery, slot-selection and booking test failures. Windows with a repo-local temp directory passed all 40. | Linux release regression gate is red. Reproduce failed cases in a quiet runner with recorded timezone and CPU limits. Diagnose selectors, timing and date handling from the resulting evidence. |
 | PS-QA-D05 | High · Open | Approved HTTP baseline failed. No valid new p95 was reported. | Search and availability latency gates remain open. Rerun benchmark by itself against healthy fixtures. |
 | PS-QA-D06 | High · Open | Both independent Playwright smoke attempts timed out before assertions. | Supported browser gates remain unverified. Rerun browser journeys using the Spring fixture on a healthy browser runner. |
+
+**PS-QA-D03 isolated repeat** Both affected Flyway integration cases passed within the 86-case repeat. Keep the environment-sensitive regression finding open until a clean full run reproduces the passing result. [Isolated test evidence](TEST_EXECUTION_REPORT.md#isolated-flyway-and-api-regression-repeat)
+
+| ID | Severity | Evidence | Impact and recommended remediation |
+| --- | --- | --- | --- |
+| PS-QA-D07 | High · Open | Isolated PaymentSchemaIT Maven execution exited 1 with 33 context errors before assertions. Boot's mail health contributor threw `IllegalArgumentException: 'beans' must not be empty`. | Default payment and operations integration verification is blocked. Align the isolated test configuration with the configured mail health contributor and verify the application health path separately. No production startup impact was established. |

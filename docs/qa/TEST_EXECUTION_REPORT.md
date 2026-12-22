@@ -40,3 +40,21 @@ Record task ID, revision, components, prerequisites, fixture and case IDs, passe
 ## PS-QA-001–060 independent QA campaign
 
 The [campaign register](PS-QA-CAMPAIGN.md) records each task, the applicable evidence, task status and configuration or scope blockers. It includes separate attempts for runner failures and successful retries. Passing subsets include 53 backend unit and contract tests, five PostgreSQL booking-concurrency tests and 40 frontend tests. The synthetic database backup and restore completed successfully. The final release verdict is **HOLD**.
+
+## Isolated Flyway and API regression repeat
+
+PS-QA-004, PS-QA-007, and PS-QA-012–033 (covered cases only), application baseline 9d86215. Cached Maven 3.9.7 ran on Java 21 with disposable PostGIS and Mailpit. Invocation `mvn -o -B -ntp -Dmaven.repo.local=/work/repository -Pci-migrations -Dplayslot.openapi=/source/docs/architecture/lld/openapi.yaml -Dit.test=FlywayMigrationIT clean verify` exited 0. Surefire passed 53 and Failsafe passed all 86 selected cases. Zero failures, errors or skips. The earlier concurrent schedule update and expiry worker failures did not reproduce in this isolated run. The checkout does not supply a Maven Wrapper entry point. A separate full regression and browser run remain required. [Campaign register](PS-QA-CAMPAIGN.md)
+
+## Application-schema recovery attempt
+
+PS-QA-056 used a PostgreSQL 17/PostGIS container with networking disabled. It created separate source and restore databases from `template0` and applied 38 repository migration SQL files with `psql -X -qAt -v ON_ERROR_STOP=1` in version order. This checks the schema used in the restore exercise. The Flyway lifecycle has separate evidence above.
+
+Two initial fixture transactions exited 3. The database rejected an incomplete booking aggregate and a missing inventory gate timestamp. After fixing fixture data only, the bounded runner printed that all 38 migration files had applied and exited 124 at the 300-second deadline. The command used `pg_dump -Fc` and `pg_restore --exit-on-error` after data setup. It emitted no final joined validation result or durations. The earlier small synthetic restore remains the only passing restore evidence. Full application recovery remains unverified.
+
+## Isolated payment and operations attempt
+
+PS-QA-035–040, application baseline 9d86215. `mvn -o -B -ntp -Dmaven.repo.local=/work/repository -Pci-migrations -Dplayslot.openapi=/source/docs/architecture/lld/openapi.yaml -Dtest=NoSuchUnitTest -Dsurefire.failIfNoSpecifiedTests=false -Dit.test=PaymentSchemaIT clean verify` exited 1. Failsafe recorded 33 errors and zero passed, failed assertions or skipped cases. A Spring context startup failure in the mail health contributor prevented assertions. The Surefire selector excluded unrelated unit tests, which ran in the separate verified suite. [PS-QA-D07](DEFECT_REGISTER.md#regression-findings-pending-isolation)
+
+### Application-schema recovery passed
+
+The final isolated retry exited 0 within the 480-second cap. The source and restore each contained 55 application tables after restore. The booking, item, active inventory claim, hold and payment order seeded successfully. A joined query matched the customer ownership and the booking and order totals of 12,345 paise between source and restore. `pg_dump -U postgres -Fc -f /tmp/qa.backup qa_source` completed in 3,217 ms. `pg_restore -U postgres --exit-on-error -d qa_restore /tmp/qa.backup` completed in 20,124 ms. Both databases were disposable. These timings apply to this synthetic dataset. Production-sized recovery and approved RPO/RTO remain separate release gates.

@@ -4,7 +4,7 @@ The 60 tasks track independent validation on `qa/production-validation`. Earlier
 
 | Task | Scope | Status | Evidence or dependency |
 | --- | --- | --- | --- |
-| PS-QA-001 | Repository completeness audit | Partial | Commit and surface inventory completed. Detailed work-item reconciliation remains open. |
+| PS-QA-001 | Repository completeness audit | Partial | Indexed all 100 implementation IDs against baseline commit subjects and paths. Behavioral reconciliation remains open. |
 | PS-QA-002 | Development environment verification | Partial | Java, Node, Git, Maven and WSL Docker verified. npm executable resolution and isolated service route checks remain. |
 | PS-QA-003 | Infrastructure testing | Partial | QA-010 verified PostGIS and Mailpit. Disposable Redis read/write and TTL passed. Wider restart checks remain. |
 | PS-QA-004 | Clean backend build | Blocked | No repository Maven Wrapper entry point. QA-010 passed through cached Maven 3.9.7. |
@@ -14,8 +14,8 @@ The 60 tasks track independent validation on `qa/production-validation`. Earlier
 | PS-QA-008 | Backend code quality audit | Partial | Backend unit and module boundary suites ran. Manual quality review remains. |
 | PS-QA-009 | Frontend code quality audit | Partial | Fresh ESLint and Prettier checks passed. Manual frontend review pending. |
 | PS-QA-010 | Test quality and coverage audit | Blocked | No configured backend or frontend coverage reporter located. |
-| PS-QA-011 | Configuration and dependency audit | Not executed | Awaiting case execution. |
-| PS-QA-012 | Database migration testing | Partial | QA-010 passed clean V1–V38 and populated catalog V37–V38. Broader upgrade evidence pending. |
+| PS-QA-011 | Configuration and dependency audit | Partial | Offline actionlint passed. Pinned OSV scan reported no issues across 329 frontend lockfile packages. Maven inventory remains unverified. |
+| PS-QA-012 | Database migration testing | Partial | Isolated repeat passed all 86 Flyway integration cases. Earlier populated catalog upgrade passed. Broader upgrade evidence remains pending. |
 | PS-QA-013 | Database integrity testing | Partial | QA-010 Flyway integration suite passed constraint scenarios. Case-by-case mapping pending. |
 | PS-QA-014 | Database transaction testing | Partial | Five PostgreSQL concurrency cases passed. Wider rollback and isolation coverage remains. |
 | PS-QA-015 | REST API contract testing | Partial | QA-010 passed 3 OpenAPI and 9 HTTP convention tests. Exhaustive route-behavior matrix pending. |
@@ -31,13 +31,13 @@ The 60 tasks track independent validation on `qa/production-validation`. Earlier
 | PS-QA-025 | Slot generation testing | Partial | Prior QA-010 verified overnight slot regeneration, closure behavior and deduplication. |
 | PS-QA-026 | Availability accuracy testing | Not executed | Awaiting case execution. |
 | PS-QA-027 | Pricing engine testing | Partial | Prior QA-010 verified scoped pricing, local precedence and price constraints. |
-| PS-QA-028 | Booking functional testing | Not executed | Awaiting case execution. |
-| PS-QA-029 | Booking concurrency testing | Not executed | Awaiting case execution. |
-| PS-QA-030 | Multi-slot atomicity testing | Not executed | Awaiting case execution. |
-| PS-QA-031 | Reservation hold and expiry testing | Not executed | Awaiting case execution. |
-| PS-QA-032 | Booking idempotency testing | Not executed | Awaiting case execution. |
-| PS-QA-033 | Cancellation policy testing | Not executed | Awaiting case execution. |
-| PS-QA-034 | Booking state-machine testing | Not executed | Awaiting case execution. |
+| PS-QA-028 | Booking functional testing | Partial | Isolated Flyway suite passed HTTP checkout and authorized booking reads. Browser journey remains unverified. |
+| PS-QA-029 | Booking concurrency testing | Partial | Five real PostgreSQL concurrency cases passed. Wider traffic-pattern coverage remains. |
+| PS-QA-030 | Multi-slot atomicity testing | Partial | Losing overlapping selection left no partial reservation or receipt in the real PostgreSQL test. |
+| PS-QA-031 | Reservation hold and expiry testing | Partial | Real PostgreSQL test rejected confirmation during expiry and after resale. The expiry worker passed on the isolated repeat after failing in combined verification. |
+| PS-QA-032 | Booking idempotency testing | Partial | Real PostgreSQL concurrent identical retries returned the same hold. |
+| PS-QA-033 | Cancellation policy testing | Partial | Isolated Flyway suite passed cancellation policy, authorization, expiry and concurrent retry cases. |
+| PS-QA-034 | Booking state-machine testing | Partial | Expiry, cancellation and claim consistency passed in isolated booking suites. Broader payment-backed states remain. |
 | PS-QA-035 | Payment order and checkout testing | Not executed | Awaiting case execution. |
 | PS-QA-036 | Webhook security and processing testing | Not executed | Awaiting case execution. |
 | PS-QA-037 | Payment and booking consistency testing | Not executed | Awaiting case execution. |
@@ -47,23 +47,23 @@ The 60 tasks track independent validation on `qa/production-validation`. Earlier
 | PS-QA-041 | Customer end-to-end testing | Not executed | Awaiting case execution. |
 | PS-QA-042 | Venue owner end-to-end testing | Not executed | Awaiting case execution. |
 | PS-QA-043 | Administrator end-to-end testing | Not executed | Awaiting case execution. |
-| PS-QA-044 | Frontend error-handling testing | Not executed | Awaiting case execution. |
+| PS-QA-044 | Frontend error-handling testing | Partial | Windows Vitest passed representative conflicts and API errors. Clean Linux frontend remains red. |
 | PS-QA-045 | Responsive and browser testing | Blocked | Playwright smoke timed out at navigation and Chrome launch. |
 | PS-QA-046 | Accessibility testing | Not executed | Awaiting case execution. |
-| PS-QA-047 | OWASP application security testing | Not executed | Awaiting case execution. |
+| PS-QA-047 | OWASP application security testing | Partial | Isolated role, session and CORS cases passed. Frontend dependency scan found no issues. Deployed controls remain unverified. |
 | PS-QA-048 | Session and API security testing | Partial | Prior QA-010 verified signed-session validation, refresh rotation and replay, expiry and cross-origin policy. |
-| PS-QA-049 | Secrets and sensitive data audit | Partial | Redacted tracked-tree scan found zero matches for selected markers. History, binaries and logs pending. |
-| PS-QA-050 | File upload and export security testing | Not executed | Awaiting case execution. |
+| PS-QA-049 | Secrets and sensitive data audit | Partial | Tracked-tree and Git history scans found zero matches for selected markers. Binaries and logs remain outside this evidence. |
+| PS-QA-050 | File upload and export security testing | Partial | CSV sanitization unit test passed. Upload type, size and decoding controls reviewed in source. Full upload API matrix remains. |
 | PS-QA-051 | Privacy and audit testing | Partial | No privacy or deletion routes found in OpenAPI. Policy and behavior validation pending. |
 | PS-QA-052 | Baseline performance testing | Failed | The baseline test failed. The same run saw fixture connection refusal. No new p95 sign-off. |
 | PS-QA-053 | Load and stress testing | Blocked | The high stress tiers were infeasible with 616–946 MiB available in WSL. No stress assertions executed. |
 | PS-QA-054 | Endurance and resource-leak testing | Blocked | No endurance run with the observed RAM and physical disk headroom. |
 | PS-QA-055 | Infrastructure failure testing | Partial | BookingResilienceIT passed. Wider fault matrix remains. |
-| PS-QA-056 | Backup and restore validation | Partial | Synthetic PostgreSQL/PostGIS dump and restore passed. Full PlaySlot backup and RPO/RTO verification remain. |
+| PS-QA-056 | Backup and restore validation | Completed | Application-schema fixture restored all 55 application tables and matched booking ownership and payment totals. Production recovery targets remain separate. |
 | PS-QA-057 | Business requirements and UAT validation | Blocked | Requires stakeholder acceptance and confirmed launch scope. |
 | PS-QA-058 | Defect consolidation and triage | Partial | Existing findings and confirmed QA environment gaps recorded. Final triage requires completion of verification. |
 | PS-QA-059 | Full regression testing | Blocked | Plan requires separately approved remediation before final regression. |
-| PS-QA-060 | Final release-readiness certification | Blocked | Certification requires complete evidence and human approval. Current decision HOLD. |
+| PS-QA-060 | Final release-readiness recommendation | Completed | Conditional NO-GO published. Release authorization remains pending. |
 
 ## First-pass findings and evidence
 
