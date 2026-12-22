@@ -15,3 +15,12 @@ For confirmed defects record ID, revision, environment, case, reproducible steps
 | ID | Severity | Reproduction and evidence | Impact and recommended remediation |
 | --- | --- | --- | --- |
 | QA-010-D01 | Low · Open | Run the Vite production build from `frontend/` at application baseline `9d86215`. Exit 0. The initial JavaScript chunk was 584.69 kB before gzip and 180.51 kB compressed, exceeding Vite's 500 kB warning threshold. This reproduces the earlier warning. | A larger initial download can increase startup time on slower mobile links. Measure client startup, then split the initial bundle where the measurements justify it. No behavior remediation was performed. [Execution evidence](TEST_EXECUTION_REPORT.md#qa-010-build-migration-and-api-contract-checks) |
+
+## PS-QA campaign triage
+
+| ID | Severity | Evidence | Impact and remediation |
+| --- | --- | --- | --- |
+| PS-QA-D01 | Medium · Open | PS-QA-004 found no tracked Maven Wrapper entry point. The cached Maven 3.9.7 fallback compiled and ran the backend tests. | Fresh developers need a separately installed Maven toolchain. If the wrapper is an agreed requirement, check in a verified wrapper and validate from a clean checkout. |
+| PS-QA-D02 | Medium · Open | PS-QA-010 found no configured JaCoCo or Vitest coverage reporter. | Coverage gates have no reproducible artifact. Agree thresholds and add pinned reporting in a separate change. |
+
+The database port refusal, missing configuration in the temporary frontend snapshot and first Vitest sandbox errors are execution-environment issues. The Vitest retry passed. Launch scope gaps remain in QA-R03 until product disposition.

@@ -36,3 +36,7 @@ Record task ID, revision, components, prerequisites, fixture and case IDs, passe
 **Defect and impact** Reproduced the frontend bundle warning as QA-010-D01. The build succeeded. Mobile load-time impact remains unmeasured. [Defect register](DEFECT_REGISTER.md)
 
 **Counts and verdict** 140 automated tests passed, 0 failed, 0 blocked and 0 skipped within the selected suites. Both frontend build checks passed separately. Backup restore, rollback, and upgrade coverage for populated booking, payment and audit graphs are three migration-related checks marked NOT EXECUTED. Browser, concurrency, security scanning, performance and UAT remain in their own QA phases. QA-010 passes for the executed build, migration and sampled contract scope. Public release readiness remains on hold.
+
+## PS-QA-001–060 independent QA campaign
+
+The [campaign register](PS-QA-CAMPAIGN.md) records each task, the applicable evidence, task status and configuration or scope blockers. It includes separate attempts for runner failures and successful retries. Passing subsets include 53 backend unit and contract tests, five PostgreSQL booking-concurrency tests and 40 frontend tests. The synthetic database backup and restore completed successfully. The final release verdict is **HOLD**.

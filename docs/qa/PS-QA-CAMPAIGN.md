@@ -1,0 +1,97 @@
+# PS-QA campaign register
+
+The 60 tasks track independent validation on `qa/production-validation`. Earlier QA-010 results are identified as prior evidence. A partial result does not close the task.
+
+| Task | Scope | Status | Evidence or dependency |
+| --- | --- | --- | --- |
+| PS-QA-001 | Repository completeness audit | Partial | Commit and surface inventory completed. Detailed work-item reconciliation remains open. |
+| PS-QA-002 | Development environment verification | Partial | Java, Node, Git, Maven and WSL Docker verified. npm executable resolution and isolated service route checks remain. |
+| PS-QA-003 | Infrastructure testing | Partial | QA-010 verified PostGIS and Mailpit. Redis and restart checks pending. |
+| PS-QA-004 | Clean backend build | Blocked | No repository Maven Wrapper entry point. QA-010 passed through cached Maven 3.9.7. |
+| PS-QA-005 | Clean frontend build | Partial | Fresh npm install, type check and build succeeded. Windows unit retry passed 40 cases. The first staged lint invocation lacked its configuration. |
+| PS-QA-006 | Full application startup | Not executed | Reserved for disposable full-stack fixture. |
+| PS-QA-007 | Architecture compliance testing | Partial | QA-010 passed 12 module boundary tests. Design and transaction review pending. |
+| PS-QA-008 | Backend code quality audit | Partial | Backend unit and module boundary suites ran. Manual quality review remains. |
+| PS-QA-009 | Frontend code quality audit | Partial | Fresh ESLint and Prettier checks passed. Manual frontend review pending. |
+| PS-QA-010 | Test quality and coverage audit | Blocked | No configured backend or frontend coverage reporter located. |
+| PS-QA-011 | Configuration and dependency audit | Not executed | Awaiting case execution. |
+| PS-QA-012 | Database migration testing | Partial | QA-010 passed clean V1–V38 and populated catalog V37–V38. Broader upgrade evidence pending. |
+| PS-QA-013 | Database integrity testing | Partial | QA-010 Flyway integration suite passed constraint scenarios. Case-by-case mapping pending. |
+| PS-QA-014 | Database transaction testing | Partial | Five PostgreSQL concurrency cases passed. Wider rollback and isolation coverage remains. |
+| PS-QA-015 | REST API contract testing | Partial | QA-010 passed 3 OpenAPI and 9 HTTP convention tests. Exhaustive route-behavior matrix pending. |
+| PS-QA-016 | API negative and boundary testing | Partial | QA-010 covered representative invalid pagination, fields and safe errors. Expanded matrix pending. |
+| PS-QA-017 | Database query and data lifecycle testing | Not executed | Awaiting case execution. |
+| PS-QA-018 | Registration and authentication testing | Partial | Prior QA-010 real database suite passed registration, login, invalid inputs and session checks. |
+| PS-QA-019 | Authorization and ownership testing | Partial | Prior QA-010 real database suite passed representative role and ownership assertions. |
+| PS-QA-020 | Profile and account recovery testing | Partial | Prior QA-010 verified Mailpit email verification, password reset, expiry and authorized profile updates. |
+| PS-QA-021 | Venue onboarding and approval testing | Partial | Prior QA-010 verified independently authorized owner and venue approval with audit history. |
+| PS-QA-022 | Sports, court and media testing | Not executed | Awaiting case execution. |
+| PS-QA-023 | Geospatial search testing | Partial | Prior QA-010 verified PostGIS distances, exact radius, publication, filtering and stable paging. |
+| PS-QA-024 | Location and map provider testing | Partial | Current backend units passed four location-provider adapter cases. Live provider remains untested. |
+| PS-QA-025 | Slot generation testing | Partial | Prior QA-010 verified overnight slot regeneration, closure behavior and deduplication. |
+| PS-QA-026 | Availability accuracy testing | Not executed | Awaiting case execution. |
+| PS-QA-027 | Pricing engine testing | Partial | Prior QA-010 verified scoped pricing, local precedence and price constraints. |
+| PS-QA-028 | Booking functional testing | Not executed | Awaiting case execution. |
+| PS-QA-029 | Booking concurrency testing | Not executed | Awaiting case execution. |
+| PS-QA-030 | Multi-slot atomicity testing | Not executed | Awaiting case execution. |
+| PS-QA-031 | Reservation hold and expiry testing | Not executed | Awaiting case execution. |
+| PS-QA-032 | Booking idempotency testing | Not executed | Awaiting case execution. |
+| PS-QA-033 | Cancellation policy testing | Not executed | Awaiting case execution. |
+| PS-QA-034 | Booking state-machine testing | Not executed | Awaiting case execution. |
+| PS-QA-035 | Payment order and checkout testing | Not executed | Awaiting case execution. |
+| PS-QA-036 | Webhook security and processing testing | Not executed | Awaiting case execution. |
+| PS-QA-037 | Payment and booking consistency testing | Not executed | Awaiting case execution. |
+| PS-QA-038 | Refund testing | Not executed | Awaiting case execution. |
+| PS-QA-039 | Payment reconciliation testing | Not executed | Awaiting case execution. |
+| PS-QA-040 | Notification and outbox testing | Not executed | Awaiting case execution. |
+| PS-QA-041 | Customer end-to-end testing | Not executed | Awaiting case execution. |
+| PS-QA-042 | Venue owner end-to-end testing | Not executed | Awaiting case execution. |
+| PS-QA-043 | Administrator end-to-end testing | Not executed | Awaiting case execution. |
+| PS-QA-044 | Frontend error-handling testing | Not executed | Awaiting case execution. |
+| PS-QA-045 | Responsive and browser testing | Not executed | Awaiting case execution. |
+| PS-QA-046 | Accessibility testing | Not executed | Awaiting case execution. |
+| PS-QA-047 | OWASP application security testing | Not executed | Awaiting case execution. |
+| PS-QA-048 | Session and API security testing | Partial | Prior QA-010 verified signed-session validation, refresh rotation and replay, expiry and cross-origin policy. |
+| PS-QA-049 | Secrets and sensitive data audit | Partial | Redacted tracked-tree scan found zero matches for selected markers. History, binaries and logs pending. |
+| PS-QA-050 | File upload and export security testing | Not executed | Awaiting case execution. |
+| PS-QA-051 | Privacy and audit testing | Partial | No privacy or deletion routes found in OpenAPI. Policy and behavior validation pending. |
+| PS-QA-052 | Baseline performance testing | Blocked | Approved baseline attempted. The disposable PostgreSQL fixture refused a connection. No new p95 sign-off. |
+| PS-QA-053 | Load and stress testing | Blocked | The high stress tiers were infeasible with 616–946 MiB available in WSL. No stress assertions executed. |
+| PS-QA-054 | Endurance and resource-leak testing | Blocked | No endurance run with the observed RAM and physical disk headroom. |
+| PS-QA-055 | Infrastructure failure testing | Not executed | Awaiting case execution. |
+| PS-QA-056 | Backup and restore validation | Partial | Synthetic PostgreSQL/PostGIS dump and restore passed. Full PlaySlot backup and RPO/RTO verification remain. |
+| PS-QA-057 | Business requirements and UAT validation | Blocked | Requires stakeholder acceptance and confirmed launch scope. |
+| PS-QA-058 | Defect consolidation and triage | Partial | Existing findings and confirmed QA environment gaps recorded. Final triage requires completion of verification. |
+| PS-QA-059 | Full regression testing | Blocked | Plan requires separately approved remediation before final regression. |
+| PS-QA-060 | Final release-readiness certification | Blocked | Certification requires complete evidence and human approval. Current decision HOLD. |
+
+## First-pass findings and evidence
+
+- PS-QA-001 examined the baseline Git history, requirements, source route inventory, OpenAPI, migrations, tests and configuration. Of PS-001 through PS-100, 77 IDs appeared in baseline commit subjects. The other 23 need artifact-based reconciliation. A missing ID is a traceability gap and establishes no product verdict. Searches found no tracked native Android manifest or Gradle wrapper and no public API routes for reviews, payouts, settlements or data-deletion requests. Walk-in references occur in the booking data model and security configuration. The contract has no walk-in write operation. Verify these scope gaps with product before certification.
+- PS-QA-002 ran `java -version`, `node --version`, `git --version`, cached `mvn.cmd --version`, WSL `docker version` and `docker compose version`. Observed Java 21.0.12.1, Node 24.24.0, Git 2.56.0.windows.4, Maven 3.9.7, Docker Engine 29.10.1 and Compose 5.8.1. Each tool probe completed successfully. A Node TCP bind probe found loopback ports 5432, 6379, 1025, 8025, 8082 and 5173 available, then released them. npm did not resolve directly or in the checked temporary cache.
+- PS-QA-009 ran `node node_modules/eslint/bin/eslint.js . --max-warnings 0` and `node node_modules/prettier/bin/prettier.cjs --check .` from `frontend/`. Exit 0. Both static checks passed.
+- PS-QA-049 ran a filename-only tracked-tree credential marker scan using `git grep -Il -E` against `HEAD`. Exit 1 meant zero matches. A tracked filename scan found zero candidate key or private environment filenames. Marker families covered private-key headers, selected GitHub tokens, AWS access-key IDs and live Razorpay key markers. History, ignored runtime data and packaged artifacts were outside this scan.
+
+**This execution batch** recorded two passed frontend static checks, six successful tool probes, one successful port-probe command and one clean tracked-tree scan. No product behavior cases ran in this batch. The missing Maven Wrapper and coverage tooling block the specific checks described above. Scope leads require confirmation. No remediation was performed.
+
+[QA-010 execution evidence](TEST_EXECUTION_REPORT.md#qa-010-build-migration-and-api-contract-checks) · [Defect register](DEFECT_REGISTER.md) · [Release readiness](RELEASE_READINESS_REPORT.md)
+
+## Independent execution batch
+
+Application baseline `9d86215` on `qa/production-validation`. The fixtures used real PostgreSQL 17/PostGIS, synthetic data and test-only provider settings. The Windows build reused installed frontend dependencies. The Linux build copied repository sources into a disposable container.
+
+| Case | Command | Result |
+| --- | --- | --- |
+| Backend unit, architecture and API conventions | `mvn -o -B -ntp -Dmaven.repo.local=/work/repository -Pci-migrations -Dplayslot.openapi=/source/docs/architecture/lld/openapi.yaml -Dplayslot.resilience=true -Dplayslot.performance=true clean verify` | Surefire reported 53 passed, zero failed or skipped. Includes 12 module-boundary, 3 OpenAPI and 9 HTTP convention cases. |
+| Booking contention | `BookingConcurrencyIT` in the same Maven invocation | Five passed with real PostgreSQL. |
+| Populated upgrade repeat | `QaPopulatedUpgradeIT` in the same Maven invocation | One setup error. The mapped PostgreSQL endpoint refused the connection. Previous QA-010 isolated run passed. Classify this repeat as blocked by the fixture. |
+| Frontend dependency install | `npm ci --no-audit --no-fund` in the disposable Node image | 303 packages installed. A later ESLint step exited 2 because the temporary snapshot omitted its configuration. |
+| Frontend type check and build | `node node_modules/typescript/bin/tsc --noEmit` and `node node_modules/vite/bin/vite.js build` | Both exited 0. Reproduced QA-010-D01 at 584.69 kB for the main bundle. |
+| Initial frontend suite | `node node_modules/vitest/vitest.mjs run` | Exit 1. Zero assertions ran. Temporary directory rename denied and seven worker starts timed out. |
+| Recovery smoke | `pg_dump -Fc`, `pg_restore --exit-on-error` and a joined validation query | Exit 0. A synthetic booking and payment survived restore. The query returned the expected count, identifier and 12,345 paise. PostGIS extension creation succeeded. Dump 19.74 s, restore 14.79 s. Full PlaySlot schema, point-in-time recovery and RPO/RTO remain unverified. |
+| Host capacity | `free -m`, `df -h /`, `nproc` in WSL and `Get-PSDrive C` on Windows | WSL had 1,858 MiB total, 616–946 MiB available, 1 GiB swap and eight visible CPUs. C: had about 7.0 GiB free. The WSL virtual disk capacity is separate from Windows physical free space. |
+
+The 50- and 100-user tiers and endurance run were deferred given available memory and host storage. The recovery smoke establishes only database-tool operation and synthetic row integrity. No defects were remediated. Release verdict remains **HOLD**.
+
+
+The Windows frontend retry set `TEMP` and `TMP` to an ignored repo-local directory and ran `node node_modules/vitest/vitest.mjs run --pool=threads --maxWorkers=2`. Exit 0. Ten files and 40 tests passed. The earlier sandbox attempt remains recorded as blocked. The retry preserved the test assertions.

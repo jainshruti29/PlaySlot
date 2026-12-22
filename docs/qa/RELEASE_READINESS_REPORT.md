@@ -12,3 +12,7 @@
 | Launch scope decisions and stakeholder sign-off | Pending |
 
 Record exact revision, approval date, gate evidence, open defects, severity, remediation and accountable approver before changing the verdict. Release, deployment, merge and push each require explicit authorization. [Execution evidence](TEST_EXECUTION_REPORT.md) · [Defect register](DEFECT_REGISTER.md)
+
+## PS-QA campaign decision
+
+**HOLD.** The independent campaign reproduced passing backend unit checks, PostgreSQL booking concurrency and frontend tests. The smoke restore verified synthetic data. Full recovery, browser and performance gates require separate successful evidence. Stakeholder UAT and release authorization are pending. See the [campaign register](PS-QA-CAMPAIGN.md) for task status and the [defect register](DEFECT_REGISTER.md) for triage.
