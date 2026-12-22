@@ -8,7 +8,7 @@ The 60 tasks track independent validation on `qa/production-validation`. Earlier
 | PS-QA-002 | Development environment verification | Partial | Java, Node, Git, Maven and WSL Docker verified. npm executable resolution and isolated service route checks remain. |
 | PS-QA-003 | Infrastructure testing | Partial | QA-010 verified PostGIS and Mailpit. Disposable Redis read/write and TTL passed. Wider restart checks remain. |
 | PS-QA-004 | Clean backend build | Blocked | No repository Maven Wrapper entry point. QA-010 passed through cached Maven 3.9.7. |
-| PS-QA-005 | Clean frontend build | Failed | Windows build and 40 tests passed. Fresh Linux install, lint and format passed. Five Linux tests failed. |
+| PS-QA-005 | Clean frontend build | Completed | Fresh Linux install, lint, format, 40 tests, type check and production build passed. |
 | PS-QA-006 | Full application startup | Partial | Spring Boot and real PostGIS served the measured HTTP baseline. Frontend browser startup and invalid-configuration matrix remain. |
 | PS-QA-007 | Architecture compliance testing | Partial | QA-010 passed 12 module boundary tests. Design and transaction review pending. |
 | PS-QA-008 | Backend code quality audit | Partial | Backend unit and module boundary suites ran. Manual quality review remains. |
@@ -55,14 +55,14 @@ The 60 tasks track independent validation on `qa/production-validation`. Earlier
 | PS-QA-049 | Secrets and sensitive data audit | Partial | Tracked-tree and Git history scans found zero matches for selected markers. Binaries and logs remain outside this evidence. |
 | PS-QA-050 | File upload and export security testing | Partial | CSV sanitization unit test passed. Upload type, size and decoding controls reviewed in source. Full upload API matrix remains. |
 | PS-QA-051 | Privacy and audit testing | Partial | No privacy or deletion routes found in OpenAPI. Policy and behavior validation pending. |
-| PS-QA-052 | Baseline performance testing | Failed | Standalone baseline completed with zero HTTP errors. p95 missed both gates at 811.3 ms for 5 km search and 412.6 ms for 24-court availability. |
+| PS-QA-052 | Baseline performance testing | Failed | Latest eight-client p95 was 704.9 ms for 5 km search and 4,877.7 ms for 24-court availability. |
 | PS-QA-053 | Load and stress testing | Blocked | The high stress tiers were infeasible with 616–946 MiB available in WSL. No stress assertions executed. |
 | PS-QA-054 | Endurance and resource-leak testing | Blocked | No endurance run with the observed RAM and physical disk headroom. |
 | PS-QA-055 | Infrastructure failure testing | Partial | BookingResilienceIT passed. Wider fault matrix remains. |
 | PS-QA-056 | Backup and restore validation | Completed | Application-schema fixture restored all 55 application tables and matched booking ownership and payment totals. Production recovery targets remain separate. |
 | PS-QA-057 | Business requirements and UAT validation | Blocked | Requires stakeholder acceptance and confirmed launch scope. |
 | PS-QA-058 | Defect consolidation and triage | Completed | Findings have unique IDs, evidence, severity, priority, impact and remediation. Retesting and closure remain separate. |
-| PS-QA-059 | Full regression testing | Blocked | Plan requires separately approved remediation before final regression. |
+| PS-QA-059 | Full regression testing | Failed | Linux frontend passed. Backend, Chrome and latency gates remain open. See the execution report. |
 | PS-QA-060 | Final release-readiness recommendation | Completed | Conditional NO-GO published. Release authorization remains pending. |
 
 ## First-pass findings and evidence

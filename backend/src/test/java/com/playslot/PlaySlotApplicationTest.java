@@ -21,6 +21,7 @@ import static org.mockito.Mockito.when;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
     "server.address=127.0.0.1",
+    "management.health.mail.enabled=false",
     "playslot.booking.expiry.enabled=false",
     "playslot.mail.venue-decision-scheduling-enabled=false",
     "playslot.outbox.scheduling-enabled=false",

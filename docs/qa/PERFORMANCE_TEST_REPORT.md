@@ -26,3 +26,12 @@ Application baseline 9d86215. Ran `mvn -o -B -ntp -Dmaven.repo.local=/work/repos
 | Hold, shared slot | 8 | 96 | 10.8 | 4188.9 | 4192.2 | 0 | 12 successes and 84 expected conflicts |
 
 Shared-slot contention peaked at seven database lock waiters. The eight-client read workloads recorded zero connection-pool waiters. The eight-client search and 24-court availability misses remain a release blocker. The single run provides a baseline for comparison. PS-QA-053 and PS-QA-054 remain open.
+
+### Remediation rerun
+
+| Eight-client workload | Previous p95 | Remediation p95 | Gate | Result |
+| --- | ---: | ---: | ---: | --- |
+| 5 km search | 811.3 ms | 704.9 ms | 500 ms | Failed |
+| 24-court availability | 412.6 ms | 4,877.7 ms | 300 ms | Failed |
+
+The benchmark command exited 0 and recorded zero HTTP errors. The 24-court median was 93.5 ms, and the run recorded no connection-pool waiters for either workload. The large availability tail requires further isolation. The benchmark result does not establish the cause of the change in latency. [Execution report](TEST_EXECUTION_REPORT.md#backend-browser-and-performance-results)

@@ -6,6 +6,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.LocalDate;
@@ -15,6 +16,7 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 
+import com.jayway.jsonpath.JsonPath;
 import com.playslot.availability.application.port.in.GenerateSlots;
 import com.playslot.payment.application.port.out.CaptureLookup;
 import com.playslot.payment.application.port.out.OrderProvider;
@@ -97,10 +99,12 @@ class CustomerJourneyIT {
             INSERT INTO venue.venue_memberships (venue_id, user_id, venue_role, created_at, updated_at)
             SELECT venue_id, ?, 'OWNER', now(), now() FROM catalog.courts WHERE id = ?
             """, otherOwner.id(), court);
+        verifyFixtureLogin(backend, otherOwner);
         var frontend = Path.of(System.getenv().getOrDefault("PLAYSLOT_E2E_FRONTEND", "../frontend")).toAbsolutePath();
+        var browserLog = Files.createDirectories(Path.of("target")).toAbsolutePath().resolve("playslot-playwright.log");
         var browser = new ProcessBuilder("node", "node_modules/@playwright/test/cli.js", "test",
             "--config", "playwright.config.mjs")
-            .directory(frontend.toFile()).inheritIO();
+            .directory(frontend.toFile()).redirectErrorStream(true).redirectOutput(browserLog.toFile());
         try (var port = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))) {
             browser.environment().put("PLAYSLOT_E2E_PORT", Integer.toString(port.getLocalPort()));
         }
@@ -114,8 +118,9 @@ class CustomerJourneyIT {
 
         var process = browser.start();
         try {
-            assertThat(process.waitFor(540, TimeUnit.SECONDS)).as("Playwright must finish").isTrue();
-            assertThat(process.exitValue()).as("Playwright exit status").isZero();
+            // Allow the web server and all three sequential cases to finish within their own deadlines.
+            assertThat(process.waitFor(840, TimeUnit.SECONDS)).as("Playwright must finish. See %s", browserLog).isTrue();
+            assertThat(process.exitValue()).as("Playwright exit status. See %s", browserLog).isZero();
         } finally {
             if (process.isAlive()) {
                 process.descendants().forEach(ProcessHandle::destroyForcibly);
@@ -131,6 +136,23 @@ class CustomerJourneyIT {
     }
 
     private record Account(UUID id, String email, String password) {}
+
+    private void verifyFixtureLogin(String backend, Account account) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create(backend + "/api/v1/auth/login"))
+            .timeout(Duration.ofSeconds(15)).header("Content-Type", "application/json")
+            .POST(HttpRequest.BodyPublishers.ofString("""
+                {"email":"%s","password":"%s"}
+                """.formatted(account.email(), account.password()))).build();
+        try (var client = HttpClient.newHttpClient()) {
+            var login = client.send(request, HttpResponse.BodyHandlers.ofString());
+            assertThat(login.statusCode()).as("fixture login before launching the browser").isEqualTo(200);
+            String token = JsonPath.read(login.body(), "$.accessToken");
+            var profile = HttpRequest.newBuilder(URI.create(backend + "/api/v1/me"))
+                .timeout(Duration.ofSeconds(15)).header("Authorization", "Bearer " + token).build();
+            assertThat(client.send(profile, HttpResponse.BodyHandlers.discarding()).statusCode())
+                .as("fixture authenticated profile before launching the browser").isEqualTo(200);
+        }
+    }
 
     private Account fixtureAccount(String backend, String role) throws Exception {
         var email = "fixture-" + UUID.randomUUID() + "@example.test";

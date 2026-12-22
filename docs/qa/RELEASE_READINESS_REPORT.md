@@ -22,3 +22,7 @@ Record exact revision, approval date, gate evidence, open defects, severity, rem
 **NO-GO for production.** Reconsider when the backend and clean Linux frontend regression gates pass, supported browser journeys and p95 thresholds have current passing evidence, restores are verified against the approved RPO and RTO, and stakeholder UAT and release authorization are recorded. The application-schema fixture restore passed. Production-scale RPO/RTO remain open. The recommendation is complete as a QA deliverable. Release certification remains pending. [Campaign register](PS-QA-CAMPAIGN.md) · [UAT decisions](UAT_REPORT.md)
 
 The latest isolated suites passed, but Chrome desktop customer sign-in and the 5 km search and 24-court availability latency gates failed. The clean Linux frontend suite remains red. These results retain the NO-GO recommendation. [Latest evidence](TEST_EXECUTION_REPORT.md) · [Measured performance](PERFORMANCE_TEST_REPORT.md)
+
+### Remediation verdict
+
+**NO-GO.** The clean Linux frontend and payment integration gates passed on rerun. The backend integration regression, Chrome journey and both p95 latency gates remain open. Stakeholder UAT and production-scale recovery verification are still pending. [Latest execution evidence](TEST_EXECUTION_REPORT.md#ps-qa-059-remediation-regression)

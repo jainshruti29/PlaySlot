@@ -116,7 +116,8 @@ class PaymentSchemaIT {
     @Autowired private com.playslot.notification.application.port.in.PublishBusinessEvents outbox;
     @Autowired private com.playslot.notification.application.port.in.DispatchVenueDecisionEmails venueDecisionEmails;
     @org.springframework.test.context.bean.override.mockito.MockitoBean
-    private org.springframework.mail.javamail.JavaMailSender mail;
+    // Actuator discovers concrete JavaMailSenderImpl beans when constructing its mail probe.
+    private org.springframework.mail.javamail.JavaMailSenderImpl mail;
 
     @TestConfiguration(proxyBeanMethods = false)
     static class FakeProviderConfiguration {

@@ -66,7 +66,8 @@ class PostgresSlotProjection implements SlotProjection {
     public Map<UUID, List<StoredSlot>> active(List<UUID> courts, Instant from, Instant to) {
         return namedJdbc.query("""
             SELECT court_id, id, starts_at, ends_at FROM availability.slots
-            WHERE court_id IN (:courts) AND status = 'ACTIVE' AND starts_at >= :from AND ends_at <= :to
+            WHERE court_id IN (:courts) AND status = 'ACTIVE'
+              AND starts_at >= :from AND starts_at < :to AND ends_at <= :to
             ORDER BY court_id, starts_at, id
             """, Map.of("courts", courts, "from", utc(from), "to", utc(to)), rows -> {
                 var result = new HashMap<UUID, List<StoredSlot>>();
@@ -84,11 +85,12 @@ class PostgresSlotProjection implements SlotProjection {
     public List<StoredSlot> active(UUID courtId, Instant from, Instant to) {
         return jdbc.query("""
             SELECT id, starts_at, ends_at FROM availability.slots
-            WHERE court_id = ? AND status = 'ACTIVE' AND starts_at >= ? AND ends_at <= ?
+            WHERE court_id = ? AND status = 'ACTIVE'
+              AND starts_at >= ? AND starts_at < ? AND ends_at <= ?
             ORDER BY starts_at, id
             """, (row, index) -> new StoredSlot(row.getObject(1, UUID.class),
                 new Interval(row.getObject(2, OffsetDateTime.class).toInstant(),
-                    row.getObject(3, OffsetDateTime.class).toInstant())), courtId, utc(from), utc(to));
+                    row.getObject(3, OffsetDateTime.class).toInstant())), courtId, utc(from), utc(to), utc(to));
     }
 
     @Override

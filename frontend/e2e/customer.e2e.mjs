@@ -46,7 +46,15 @@ test('registered customer books, pays and cancels a discovered session', async (
   await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
   await page.getByRole('textbox', { name: 'Email', exact: true }).fill(email);
   await page.getByLabel(/^Password/).fill(password);
-  await activateWithKeyboard(page, page.getByRole('button', { name: 'Sign in', exact: true }));
+  const [login] = await Promise.all([
+    page.waitForResponse(
+      (response) =>
+        response.url().endsWith('/api/v1/auth/login') && response.request().method() === 'POST',
+      { timeout: 30_000 },
+    ),
+    activateWithKeyboard(page, page.getByRole('button', { name: 'Sign in', exact: true })),
+  ]);
+  expect(login.status(), 'Customer sign-in response').toBe(200);
   await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible();
   await openWorkspacePage(page, 'Discover');
 

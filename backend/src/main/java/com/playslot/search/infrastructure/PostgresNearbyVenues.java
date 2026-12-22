@@ -20,7 +20,7 @@ class PostgresNearbyVenues implements NearbyVenues {
             SELECT v.id, v.name, v.location, public.ST_Distance(v.location, r.origin, true) AS distance_m
             FROM catalog.venues v CROSS JOIN request r
             WHERE v.publication_state = 'PUBLISHED' AND v.approval_state = 'APPROVED'
-              AND public.ST_DWithin(v.location, r.origin, :radius, true)
+              AND public.ST_DWithin(v.location, r.origin, :coarseRadius, false)
               AND EXISTS (
                   SELECT 1 FROM catalog.courts c
                   JOIN catalog.court_sports cs ON cs.court_id = c.id AND cs.enabled
@@ -40,8 +40,9 @@ class PostgresNearbyVenues implements NearbyVenues {
         ), page AS MATERIALIZED (
             SELECT *, round(distance_m * 1000)::bigint AS distance_mm
             FROM candidates
-            WHERE CAST(:afterVenue AS uuid) IS NULL
-               OR (round(distance_m * 1000)::bigint, id) > (:afterDistance, CAST(:afterVenue AS uuid))
+            WHERE distance_m <= :radius
+              AND (CAST(:afterVenue AS uuid) IS NULL
+                OR (round(distance_m * 1000)::bigint, id) > (:afterDistance, CAST(:afterVenue AS uuid)))
             ORDER BY distance_mm, id
             LIMIT :limit
         )
@@ -165,6 +166,9 @@ class PostgresNearbyVenues implements NearbyVenues {
             .param("minPrice", query.minPricePaise())
             .param("maxPrice", query.maxPricePaise())
             .param("radius", radius)
+            // WGS84 spherical distances can exceed spheroidal distances by less than 1%.
+            // The wider indexed check only selects candidates. Exact distance still governs inclusion and ordering.
+            .param("coarseRadius", radius * 1.01)
             .param("amenities", String.join(",", query.amenities()))
             .param("priceOrder", priceOrder)
             .param("afterMissing", after == null ? -1 : after.priceMissing())

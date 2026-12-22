@@ -60,3 +60,12 @@ PS-QA-D07 test-only retry bypassed the Actuator mail probe and passed all 33 exi
 QA-R01 is historical context for PS-QA-D05. The two identifiers refer to the same open latency concern.
 
 **PS-QA-D06 integrated browser reproduction** The corrected Playwright harness reached a real Chrome page and failed the customer sign-in visibility assertion after 30 seconds. This is a red integrated gate. Inspect redacted authentication request and response timing and session initialization on the disposable fixture before assigning a product cause. The earlier headless-smoke timeouts remain separate runner evidence.
+
+**PS-QA-D04 retest** The clean lockfile-based Linux run exited 0 and all 40 frontend cases passed. The five earlier failures did not reproduce. The prior failure remains recorded as evidence of runner sensitivity. No frontend business logic was changed for this retest.
+
+### Remediation retest disposition
+
+- PS-QA-D05 remains open. The separate benchmark missed both p95 gates, even though it completed with zero HTTP errors.
+- PS-QA-D06 remains open. Chrome returned HTTP 200 for login before the authenticated profile request aborted. The run reached the aggregate harness deadline.
+- PS-QA-D07 passed verification. The full backend run started the default payment fixture and passed all 33 cases without a global mail-health override.
+- PS-QA-D08 is open at priority P1 as a regression blocker. The normalized-email rate-limit integration case returned HTTP 200 where it expected 429. A real-time fixed-window rollover can invalidate the test sequence. The test now fixes the application clock for the sequence. Product causality is unconfirmed.

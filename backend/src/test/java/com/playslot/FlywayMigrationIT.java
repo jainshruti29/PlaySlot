@@ -9,6 +9,7 @@ import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.sql.DriverManager;
 import java.sql.SQLException;
+import java.time.Clock;
 import java.time.Instant;
 import java.time.DayOfWeek;
 import java.time.LocalDate;
@@ -323,8 +324,12 @@ class FlywayMigrationIT {
         }
     }
 
+    @org.springframework.test.context.bean.override.mockito.MockitoSpyBean
+    private Clock clock;
+
     @Test
     void limitsPasswordEntryByNormalizedEmailAndResetsTheWindow() throws Exception {
+        org.mockito.Mockito.doReturn(Instant.now()).when(clock).instant();
         try (var client = HttpClient.newHttpClient()) {
             var pair = registerAndLogin(client);
             for (int attempt = 0; attempt < 11; attempt++) {
@@ -1484,6 +1489,26 @@ class FlywayMigrationIT {
 
         assertThat(nearbyVenues.find(new NearbyVenues.Query(0, 179.995, 1114, tennis, 10, null)).items())
             .containsExactly(new NearbyVenues.Venue(venue, "Search Venue", 1113, null, 0, -179.995));
+    }
+
+    @Test
+    @Transactional
+    void includesExactRadiusMatchesWhoseSphericalDistanceExceedsTheRadius() {
+        UUID tennis = jdbc.queryForObject("SELECT id FROM catalog.sports WHERE code = 'tennis'", UUID.class);
+        UUID venue = UUID.randomUUID();
+        addSearchVenue(venue, 24, "PUBLISHED", "ACTIVE", tennis, true);
+        jdbc.update("""
+            UPDATE catalog.venues
+            SET location = public.ST_Project(location, 999, 0)
+            WHERE id = ?
+            """, venue);
+
+        assertThat(jdbc.queryForObject("""
+            SELECT public.ST_Distance(location, 'SRID=4326;POINT(24 0)'::public.geography, false)
+            FROM catalog.venues WHERE id = ?
+            """, Double.class, venue)).isGreaterThan(1_000);
+        assertThat(nearbyVenues.find(new NearbyVenues.Query(0, 24, 1_000, tennis, 10, null)).items())
+            .extracting(NearbyVenues.Venue::venueId).containsExactly(venue);
     }
 
     @Test
