@@ -58,3 +58,13 @@ PS-QA-035–040, application baseline 9d86215. `mvn -o -B -ntp -Dmaven.repo.loca
 ### Application-schema recovery passed
 
 The final isolated retry exited 0 within the 480-second cap. The source and restore each contained 55 application tables after restore. The booking, item, active inventory claim, hold and payment order seeded successfully. A joined query matched the customer ownership and the booking and order totals of 12,345 paise between source and restore. `pg_dump -U postgres -Fc -f /tmp/qa.backup qa_source` completed in 3,217 ms. `pg_restore -U postgres --exit-on-error -d qa_restore /tmp/qa.backup` completed in 20,124 ms. Both databases were disposable. These timings apply to this synthetic dataset. Production-sized recovery and approved RPO/RTO remain separate release gates.
+
+### Payment and operations assertion retry passed
+
+The same PaymentSchemaIT selector reran with `-Dmanagement.health.mail.enabled=false` and `MANAGEMENT_HEALTH_MAIL_ENABLED=false`. Exit 0. Failsafe passed all 33 cases with zero failures, errors and skips. The override disabled the failing Actuator probe in the disposable runner. Mailpit delivery remained exercised. Payment edges were test providers. The first attempt and PS-QA-D07 remain open evidence for the default test startup path. Assertion coverage included order totals, verified capture, late capture racing expiry, refund and reconciliation behavior, Mailpit and notification retries, support access, approval and reporting.
+
+## Chrome desktop integrated browser run
+
+PS-QA-041–046, application baseline 9d86215. Windows Java 21 and Maven 3.9.7 used an isolated source and cache snapshot, a loopback Docker relay, disposable Testcontainers PostGIS and the existing Chrome installation. The first Windows invocation exited 1 before test discovery because a Maven property was split by PowerShell. The corrected invocation used quoted property arguments and ran `mvn -o -B -ntp -Dmaven.repo.local=<isolated-cache> -Pci-migrations -Dtest=NoSuchUnitTest -Dsurefire.failIfNoSpecifiedTests=false -Dit.test=CustomerJourneyIT -Dplayslot.e2e=true -Dmanagement.health.mail.enabled=false clean verify`.
+
+Exit 1. Failsafe ran one harness case, which failed with Playwright exit 1. The retained Chrome desktop customer trace shows registration reached the sign-in screen and the customer registration accessibility and keyboard-focus checks were reached successfully. After sign-in submission, Playwright waited 30 seconds for the Sign out control and did not find it. The run produced a trace, screenshot and error context under the ignored frontend test-results directory. Full customer checkout, owner and administrator journey acceptance, mobile and non-Chrome evidence remain open.

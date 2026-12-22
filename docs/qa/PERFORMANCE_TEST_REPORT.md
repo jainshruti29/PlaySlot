@@ -9,3 +9,20 @@ Executed 0. Passed 0. Failed 0. Blocked 0. Evidence and defects pending. Verdict
 ## PS-QA-052–054 independent campaign
 
 `PerformanceBaselineIT` ran as part of the approved Failsafe verification. One test failed and full Maven exited 1. PostgreSQL connection refusal also occurred in the run. No usable new search or availability p95 measurements were captured. The 500 ms search and 300 ms availability gates remain open. Concurrent stress at 50 and 100 virtual users and endurance were deferred with 616–946 MiB available WSL memory. [Campaign evidence](PS-QA-CAMPAIGN.md)
+
+### Standalone PS-QA-052 repeat
+
+Application baseline 9d86215. Ran `mvn -o -B -ntp -Dmaven.repo.local=/work/repository -Pci-migrations -Dtest=NoSuchUnitTest -Dsurefire.failIfNoSpecifiedTests=false -Dmanagement.health.mail.enabled=false -Dit.test=PerformanceBaselineIT -Dplayslot.performance=true clean verify` with isolated PostGIS and the checked-in benchmark fixture. Maven exited 0. One Failsafe case passed. The test checks request outcomes and booking integrity. The release thresholds were evaluated separately.
+
+| Workload | Clients | Requests | Requests/s | p95 ms | p99 ms | HTTP errors | Release result |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Search 5 km | 1 | 96 | 31.7 | 60.4 | 208.1 | 0 | Single-client comparison |
+| Search 5 km | 8 | 96 | 42.2 | 811.3 | 1227.6 | 0 | Failed 500 ms gate |
+| Search 50 km | 8 | 48 | 45.6 | 223.4 | 241.5 | 0 | Comparison |
+| Availability, 3 courts | 8 | 96 | 40.3 | 278.2 | 414.5 | 0 | Comparison |
+| Availability, 24 courts | 8 | 96 | 35.0 | 412.6 | 492.7 | 0 | Failed 300 ms gate |
+| Quote, distinct courts | 8 | 88 | 54.4 | 223.1 | 291.1 | 0 | Comparison |
+| Hold, distinct courts | 8 | 88 | 44.6 | 259.6 | 354.1 | 0 | Passed 500 ms gate |
+| Hold, shared slot | 8 | 96 | 10.8 | 4188.9 | 4192.2 | 0 | 12 successes and 84 expected conflicts |
+
+Shared-slot contention peaked at seven database lock waiters. The eight-client read workloads recorded zero connection-pool waiters. The eight-client search and 24-court availability misses remain a release blocker. The single run provides a baseline for comparison. PS-QA-053 and PS-QA-054 remain open.

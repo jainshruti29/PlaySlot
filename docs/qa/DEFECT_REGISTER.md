@@ -39,3 +39,24 @@ The database port refusal, missing configuration in the temporary frontend snaps
 | ID | Severity | Evidence | Impact and recommended remediation |
 | --- | --- | --- | --- |
 | PS-QA-D07 | High · Open | Isolated PaymentSchemaIT Maven execution exited 1 with 33 context errors before assertions. Boot's mail health contributor threw `IllegalArgumentException: 'beans' must not be empty`. | Default payment and operations integration verification is blocked. Align the isolated test configuration with the configured mail health contributor and verify the application health path separately. No production startup impact was established. |
+
+PS-QA-D07 test-only retry bypassed the Actuator mail probe and passed all 33 existing integration cases. Reproduction under the default test configuration remains open.
+
+**PS-QA-D05 standalone reproduction** Eight-client 5 km search measured 811.3 ms p95 and 24-court availability measured 412.6 ms p95. Both gates remain open. Shared-slot hold p95 reached 4,188.9 ms under expected conflicts. Profile the concurrent search and availability paths and repeat the benchmark after approved remediation. [Performance report](PERFORMANCE_TEST_REPORT.md#standalone-ps-qa-052-repeat)
+
+## PS-QA-058 triage disposition
+
+| Finding | Priority | Affected area | Disposition |
+| --- | --- | --- | --- |
+| PS-QA-D03 | P1 | Booking concurrency and Flyway integration | Earlier combined-run failure. Both assertions passed in isolation. Full regression remains open. |
+| PS-QA-D04 | P1 | Linux React regression | Cross-run discrepancy between five clean-container failures and the successful Windows retry. Reproduce before assigning a cause. |
+| PS-QA-D05 | P1 | Discovery, availability and booking contention | Measured release latency blocker. Repeat in a controlled runner after separately approved remediation. |
+| PS-QA-D06 | P1 | Browser verification | Test runner and browser readiness blocker. No browser-product defect established from timeouts. |
+| PS-QA-D07 | P1 | Spring test startup and payment verification | Default mail health contributor error. Test-only override passed existing logic assertions. |
+| PS-QA-D01, PS-QA-D02 | P2 | Developer tooling and coverage reporting | Missing repository capabilities. Scope and remediate separately. |
+| QA-010-D01 | P3 | Frontend initial bundle | Reproduced build warning. Client startup impact remains unmeasured. |
+| QA-R02, QA-R03 | P1 pending scope review | Deployment security and product launch scope | Require production-equivalent configuration evidence or stakeholder disposition. |
+
+QA-R01 is historical context for PS-QA-D05. The two identifiers refer to the same open latency concern.
+
+**PS-QA-D06 integrated browser reproduction** The corrected Playwright harness reached a real Chrome page and failed the customer sign-in visibility assertion after 30 seconds. This is a red integrated gate. Inspect redacted authentication request and response timing and session initialization on the disposable fixture before assigning a product cause. The earlier headless-smoke timeouts remain separate runner evidence.
