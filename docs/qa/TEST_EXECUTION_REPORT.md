@@ -82,3 +82,11 @@ The browser harness now checks fixture login against the running backend and sep
 - The separate `PerformanceBaselineIT` run completed with exit 0 and zero HTTP errors. Eight-client p95 was 704.9 ms for 5 km search and 4,877.7 ms for 24-court availability. Both release thresholds failed. The 24-court median was 93.5 ms. The shared-slot test preserved one successful hold per round, with 12 successes and 84 expected conflicts.
 
 Release decision remains **NO-GO**.
+
+### Focused rate-limit retest
+
+The disposable PostGIS rerun selected only the previously failing rate-limit method with `-Dit.test=FlywayMigrationIT#limitsPasswordEntryByNormalizedEmailAndResetsTheWindow`. Compilation and Failsafe test discovery succeeded. The runner reached its 480-second deadline and exited 124 before an assertion result was reported. The clock change remains unverified by execution.
+
+### Final Chrome rerun
+
+The isolated Chrome runner used `mvn -o -B -ntp -Dmaven.repo.local=<isolated-cache> -Pci-migrations -Dtest=NoSuchUnitTest -Dsurefire.failIfNoSpecifiedTests=false -Dit.test=CustomerJourneyIT -Dplayslot.e2e=true clean verify`. The direct login and profile preflight passed. Playwright ran three scenarios and exited 1 with one pass and two failures. The mobile keyboard menu and skip link passed. The customer journey timed out while navigating to registration. The owner and administrator journey stopped when the fixture account login POST exceeded 40 seconds. Maven exited 1. The retained log and traces are in ignored test output. Integrated booking and approval remain unverified.

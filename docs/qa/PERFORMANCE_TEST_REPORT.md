@@ -35,3 +35,5 @@ Shared-slot contention peaked at seven database lock waiters. The eight-client r
 | 24-court availability | 412.6 ms | 4,877.7 ms | 300 ms | Failed |
 
 The benchmark command exited 0 and recorded zero HTTP errors. The 24-court median was 93.5 ms, and the run recorded no connection-pool waiters for either workload. The large availability tail requires further isolation. The benchmark result does not establish the cause of the change in latency. [Execution report](TEST_EXECUTION_REPORT.md#backend-browser-and-performance-results)
+
+Server p95 measured 663.5 ms for eight-client search and 4,001.8 ms for 24-court availability. The highest-total availability SQL query averaged 2.05 ms. The high end-to-end tail was evident inside the server timing but cannot be attributed to the slot query from this evidence.

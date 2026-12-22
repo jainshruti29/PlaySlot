@@ -44,12 +44,12 @@ The 60 tasks track independent validation on `qa/production-validation`. Earlier
 | PS-QA-038 | Refund testing | Partial | PaymentSchemaIT passed full and partial refunds, invalid records and timeout operation reuse. Complete callback and cumulative-refund matrix pending. |
 | PS-QA-039 | Payment reconciliation testing | Partial | PaymentSchemaIT passed pending and inconsistent payment detection and refund-alert resolution. Concurrent reconciliation coverage remains. |
 | PS-QA-040 | Notification and outbox testing | Partial | PaymentSchemaIT passed four Mailpit templates, deduplication, leases, retry exhaustion and payment or booking independence. SMS and restart matrix remains. |
-| PS-QA-041 | Customer end-to-end testing | Failed | Real Chrome reached customer sign-in. The Sign out visibility assertion timed out after 30 seconds. |
-| PS-QA-042 | Venue owner end-to-end testing | Not executed | Awaiting case execution. |
-| PS-QA-043 | Administrator end-to-end testing | Not executed | Awaiting case execution. |
+| PS-QA-041 | Customer end-to-end testing | Failed | The final Chrome run timed out navigating to registration. The preceding run aborted the profile request after successful sign-in. |
+| PS-QA-042 | Owner end-to-end testing | Failed | The Chrome owner test stopped at a fixture login request timeout. |
+| PS-QA-043 | Administrator end-to-end testing | Blocked | The combined owner and administrator scenario timed out before administrator steps. |
 | PS-QA-044 | Frontend error-handling testing | Partial | Windows Vitest passed representative conflicts and API errors. Clean Linux frontend remains red. |
 | PS-QA-045 | Responsive and browser testing | Blocked | A later Chrome desktop journey reached sign-in and failed. Earlier smoke runs timed out. Browser and viewport matrix remains open. |
-| PS-QA-046 | Accessibility testing | Partial | Chrome reached the customer registration accessibility and keyboard-focus checkpoints. Wider customer and owner matrix remains. |
+| PS-QA-046 | Accessibility testing | Partial | Chrome passed the mobile keyboard menu and skip link. The wider matrix remains open. |
 | PS-QA-047 | OWASP application security testing | Partial | Isolated role, session and CORS cases passed. Frontend dependency scan found no issues. Deployed controls remain unverified. |
 | PS-QA-048 | Session and API security testing | Partial | Prior QA-010 verified signed-session validation, refresh rotation and replay, expiry and cross-origin policy. |
 | PS-QA-049 | Secrets and sensitive data audit | Partial | Tracked-tree and Git history scans found zero matches for selected markers. Binaries and logs remain outside this evidence. |
