@@ -6,9 +6,9 @@ The 60 tasks track independent validation on `qa/production-validation`. Earlier
 | --- | --- | --- | --- |
 | PS-QA-001 | Repository completeness audit | Partial | Commit and surface inventory completed. Detailed work-item reconciliation remains open. |
 | PS-QA-002 | Development environment verification | Partial | Java, Node, Git, Maven and WSL Docker verified. npm executable resolution and isolated service route checks remain. |
-| PS-QA-003 | Infrastructure testing | Partial | QA-010 verified PostGIS and Mailpit. Redis and restart checks pending. |
+| PS-QA-003 | Infrastructure testing | Partial | QA-010 verified PostGIS and Mailpit. Disposable Redis read/write and TTL passed. Wider restart checks remain. |
 | PS-QA-004 | Clean backend build | Blocked | No repository Maven Wrapper entry point. QA-010 passed through cached Maven 3.9.7. |
-| PS-QA-005 | Clean frontend build | Partial | Fresh npm install, type check and build succeeded. Windows unit retry passed 40 cases. The first staged lint invocation lacked its configuration. |
+| PS-QA-005 | Clean frontend build | Failed | Windows build and 40 tests passed. Fresh Linux install, lint and format passed. Five Linux tests failed. |
 | PS-QA-006 | Full application startup | Not executed | Reserved for disposable full-stack fixture. |
 | PS-QA-007 | Architecture compliance testing | Partial | QA-010 passed 12 module boundary tests. Design and transaction review pending. |
 | PS-QA-008 | Backend code quality audit | Partial | Backend unit and module boundary suites ran. Manual quality review remains. |
@@ -48,17 +48,17 @@ The 60 tasks track independent validation on `qa/production-validation`. Earlier
 | PS-QA-042 | Venue owner end-to-end testing | Not executed | Awaiting case execution. |
 | PS-QA-043 | Administrator end-to-end testing | Not executed | Awaiting case execution. |
 | PS-QA-044 | Frontend error-handling testing | Not executed | Awaiting case execution. |
-| PS-QA-045 | Responsive and browser testing | Not executed | Awaiting case execution. |
+| PS-QA-045 | Responsive and browser testing | Blocked | Playwright smoke timed out at navigation and Chrome launch. |
 | PS-QA-046 | Accessibility testing | Not executed | Awaiting case execution. |
 | PS-QA-047 | OWASP application security testing | Not executed | Awaiting case execution. |
 | PS-QA-048 | Session and API security testing | Partial | Prior QA-010 verified signed-session validation, refresh rotation and replay, expiry and cross-origin policy. |
 | PS-QA-049 | Secrets and sensitive data audit | Partial | Redacted tracked-tree scan found zero matches for selected markers. History, binaries and logs pending. |
 | PS-QA-050 | File upload and export security testing | Not executed | Awaiting case execution. |
 | PS-QA-051 | Privacy and audit testing | Partial | No privacy or deletion routes found in OpenAPI. Policy and behavior validation pending. |
-| PS-QA-052 | Baseline performance testing | Blocked | Approved baseline attempted. The disposable PostgreSQL fixture refused a connection. No new p95 sign-off. |
+| PS-QA-052 | Baseline performance testing | Failed | The baseline test failed. The same run saw fixture connection refusal. No new p95 sign-off. |
 | PS-QA-053 | Load and stress testing | Blocked | The high stress tiers were infeasible with 616–946 MiB available in WSL. No stress assertions executed. |
 | PS-QA-054 | Endurance and resource-leak testing | Blocked | No endurance run with the observed RAM and physical disk headroom. |
-| PS-QA-055 | Infrastructure failure testing | Not executed | Awaiting case execution. |
+| PS-QA-055 | Infrastructure failure testing | Partial | BookingResilienceIT passed. Wider fault matrix remains. |
 | PS-QA-056 | Backup and restore validation | Partial | Synthetic PostgreSQL/PostGIS dump and restore passed. Full PlaySlot backup and RPO/RTO verification remain. |
 | PS-QA-057 | Business requirements and UAT validation | Blocked | Requires stakeholder acceptance and confirmed launch scope. |
 | PS-QA-058 | Defect consolidation and triage | Partial | Existing findings and confirmed QA environment gaps recorded. Final triage requires completion of verification. |
@@ -95,3 +95,17 @@ The 50- and 100-user tiers and endurance run were deferred given available memor
 
 
 The Windows frontend retry set `TEMP` and `TMP` to an ignored repo-local directory and ran `node node_modules/vitest/vitest.mjs run --pool=threads --maxWorkers=2`. Exit 0. Ten files and 40 tests passed. The earlier sandbox attempt remains recorded as blocked. The retry preserved the test assertions.
+
+## Final run results
+
+| Run | Exit | Observed results |
+| --- | --- | --- |
+| Full Maven verify | 1 | Surefire passed 53. Failsafe recorded 74 passed, 3 failed, 50 errors and 1 skipped among 128. BookingConcurrencyIT passed 5. BookingResilienceIT passed 1. FlywayMigrationIT passed 68 with 2 failures and 16 errors. PaymentSchemaIT recorded 33 errors. The populated upgrade recorded 1 container-start error. |
+| Corrected disposable Linux frontend | 1 | `npm ci --no-audit --no-fund` installed 303 packages. `npm run lint` and `npm run format:check` passed. `npm test -- --maxWorkers=2` reported 5 failures across discovery (2), slot selection (2) and booking (1). The command stopped before Linux type check and build. Windows separately passed all 40 frontend tests, type check and production build. |
+| Real PostgreSQL/PostGIS recovery smoke | 0 | Synthetic booking and payment restored and matched. Full application data, RPO and RTO remain unverified. |
+| Redis 7.4 smoke | 0 | Isolated container verified PING, SET, GET, EXPIRE and EXISTS. The first attempt expired its key before the read. Redis warned about host memory overcommit. |
+| Playwright browser smoke | 1 on both runs | Vite preview with mocked API timed out on page load at 30 s. The isolated retry timed out launching Chrome at 45 s with external requests blocked. Edge, customer and owner journeys, and accessibility assertions remain unverified. |
+
+The 3 Failsafe failures covered concurrent schedule updates, expiry workers and the HTTP performance baseline. Environment signals included PostgreSQL connection refusal and HTTP timeouts. Product causality requires isolated reproduction. The full invocation exited 1. Its redacted counts and classifications above are the retained evidence. No new p95 sign-off or release approval is available.
+
+The task table distinguishes verified subsets from completed task acceptance. No application business logic was edited. See [defect triage](DEFECT_REGISTER.md) and [performance evidence](PERFORMANCE_TEST_REPORT.md).
