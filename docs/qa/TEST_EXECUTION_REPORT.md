@@ -90,3 +90,15 @@ The disposable PostGIS rerun selected only the previously failing rate-limit met
 ### Final Chrome rerun
 
 The isolated Chrome runner used `mvn -o -B -ntp -Dmaven.repo.local=<isolated-cache> -Pci-migrations -Dtest=NoSuchUnitTest -Dsurefire.failIfNoSpecifiedTests=false -Dit.test=CustomerJourneyIT -Dplayslot.e2e=true clean verify`. The direct login and profile preflight passed. Playwright ran three scenarios and exited 1 with one pass and two failures. The mobile keyboard menu and skip link passed. The customer journey timed out while navigating to registration. The owner and administrator journey stopped when the fixture account login POST exceeded 40 seconds. Maven exited 1. The retained log and traces are in ignored test output. Integrated booking and approval remain unverified.
+
+## Follow-up blocker regression
+
+The follow-up used the QA branch at 74cbdcc and disposable local services. Availability computes the date bounds once per request and avoids sorting all price cells to find the date range. Distance search materializes only venue IDs and exact distances before retrieving details for the selected page. Browser navigation waits for the DOM and then checks the UI. The other-owner fixture login connects directly to the disposable backend. Customer and owner UI login still run through the frontend proxy.
+
+Frontend ESLint, Prettier, Vitest, TypeScript and the Vite production build all exited 0. Vitest passed 40 cases across 10 files. The Vite main-bundle warning remained.
+
+Backend `mvn -o -B -ntp -Dmaven.repo.local=/work/repo -Pci-migrations -Dplayslot.openapi=/source/docs/architecture/lld/openapi.yaml -Dplayslot.resilience=true clean verify` exited 1. Surefire passed all 53. Failsafe recorded 119 passed, 1 failed, 3 errors and 2 opt-in skips. The normalized-email login checks reached HTTP 429 with AUTH_REQUEST_LIMIT before the test timed out during a later duplicate-registration request. The complete login-window reset and registration-rate sequence remains unverified. Mailpit verification did not receive its expected code. Booking concurrency stopped during PostGIS startup. Booking resilience stopped initializing JPA after the database interruption. All 33 payment integration cases passed. The concurrency fixture now uses the same three-minute container startup allowance as the neighboring PostGIS suites.
+
+The focused Maven run selected `BookingConcurrencyIT,CustomerJourneyIT` and exited 1. All five booking-concurrency tests passed. Playwright passed the customer booking, payment and cancellation journey and the mobile keyboard test. The owner and administrator case timed out on the owner browser's login response, before administrator verification. The direct fixture login returned HTTP 200. The owner helper now stays on the sign-in page after registration, avoiding a redundant navigation.
+
+The standalone benchmark rerun exited 0 with zero HTTP errors. The 24-court availability gate passed at 276.8 ms p95. Concurrent 5 km search failed at 4,882.3 ms p95. Release remains NO-GO. [Performance evidence](PERFORMANCE_TEST_REPORT.md#standalone-blocker-retest)

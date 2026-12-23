@@ -4,6 +4,7 @@ import { activateWithKeyboard, checkAccessibility } from './accessibility.mjs';
 import { expectNoPageOverflow, openWorkspacePage } from './responsive.mjs';
 
 const date = process.env.PLAYSLOT_E2E_DATE;
+const fixtureBackend = process.env.BACKEND_PROXY_TARGET;
 const venueName = 'Playwright Owner Racquet Club';
 const courtName = 'Owner Court One';
 const admin = {
@@ -27,7 +28,9 @@ async function fillCredentials(page, account) {
 }
 
 async function login(page, account) {
-  await page.goto('/login');
+  if (new URL(page.url()).pathname !== '/login') {
+    await page.goto('/login', { waitUntil: 'domcontentloaded' });
+  }
   await fillCredentials(page, account);
   const response = page.waitForResponse(
     (result) => result.url().endsWith('/api/v1/auth/login') && result.request().method() === 'POST',
@@ -55,7 +58,9 @@ test('owner configures and publishes a reviewed venue and manages its private ca
   request,
 }) => {
   const account = newAccount();
-  const other = await request.post('/api/v1/auth/login', { data: otherOwner });
+  const other = await request.post(new URL('/api/v1/auth/login', fixtureBackend).href, {
+    data: otherOwner,
+  });
   expect(other.ok()).toBeTruthy();
   const otherHeaders = bearer((await other.json()).accessToken);
   const otherDraft = await request.post('/api/v1/venues', {
@@ -76,7 +81,7 @@ test('owner configures and publishes a reviewed venue and manages its private ca
     },
   });
   expect(otherDraft.status()).toBe(201);
-  await page.goto('/register');
+  await page.goto('/register', { waitUntil: 'domcontentloaded' });
   await fillCredentials(page, account);
   await page.getByRole('button', { name: 'Create your account' }).click();
   await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();

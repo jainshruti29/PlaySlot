@@ -34,7 +34,8 @@ test('registered customer books, pays and cancels a discovered session', async (
 
   const email = `customer-${randomUUID()}@example.test`;
   const password = `Test-only-${randomUUID()}`;
-  await page.goto('/register');
+  await page.goto('/register', { waitUntil: 'domcontentloaded' });
+  await expect(page.getByRole('heading', { name: 'Create your account' })).toBeVisible();
   await checkAccessibility(page, 'Customer registration');
   const emailField = page.getByRole('textbox', { name: 'Email', exact: true });
   const passwordField = page.getByLabel(/^Password/);
@@ -148,7 +149,7 @@ test('registered customer books, pays and cancels a discovered session', async (
 
 test('mobile workspace menu and skip link work from the keyboard', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto('/');
+  await page.goto('/', { waitUntil: 'domcontentloaded' });
   await page.keyboard.press('Tab');
   await expect(page.getByRole('link', { name: 'Skip to content' })).toBeFocused();
   await page.keyboard.press('Enter');

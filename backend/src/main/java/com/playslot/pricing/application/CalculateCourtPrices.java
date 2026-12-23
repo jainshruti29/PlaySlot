@@ -123,14 +123,21 @@ class CalculateCourtPrices implements PricingRules {
     @Override
     @Transactional(readOnly = true)
     public Map<CourtSport, Map<Cell, Line>> priceScopedCells(ZoneId zone, Map<CourtSport, List<Cell>> selections) {
-        var dates = selections.values().stream().flatMap(List::stream)
-            .map(cell -> cell.startsAt().atZone(zone).toLocalDate()).sorted().toList();
-        if (dates.isEmpty()) {
+        LocalDate first = null;
+        LocalDate last = null;
+        for (var cells : selections.values()) {
+            for (var cell : cells) {
+                LocalDate date = cell.startsAt().atZone(zone).toLocalDate();
+                if (first == null || date.isBefore(first)) first = date;
+                if (last == null || date.isAfter(last)) last = date;
+            }
+        }
+        if (first == null) {
             return Map.of();
         }
         var courts = selections.keySet().stream().map(CourtSport::courtId).distinct().toList();
         var sports = selections.keySet().stream().map(CourtSport::sportId).distinct().toList();
-        var revisions = store.effective(courts, sports, dates.getFirst(), dates.getLast());
+        var revisions = store.effective(courts, sports, first, last);
         var prices = new HashMap<CourtSport, Map<Cell, Line>>();
         selections.forEach((key, cells) -> prices.put(key, priceCells(zone, cells, revisions.getOrDefault(key, List.of()))));
         return prices;

@@ -69,3 +69,9 @@ QA-R01 is historical context for PS-QA-D05. The two identifiers refer to the sam
 - PS-QA-D06 remains open. Chrome returned HTTP 200 for login before the authenticated profile request aborted. The run reached the aggregate harness deadline.
 - PS-QA-D07 passed verification. The full backend run started the default payment fixture and passed all 33 cases without a global mail-health override.
 - PS-QA-D08 is open at priority P1 as a regression blocker. The normalized-email rate-limit integration case returned HTTP 200 where it expected 429. A real-time fixed-window rollover can invalidate the test sequence. The test now fixes the application clock for the sequence. Product causality is unconfirmed.
+
+### Follow-up disposition
+
+- PS-QA-D05 remains open for 5 km search. The first follow-up benchmark aborted during warm-up. The standalone retest passed 24-court availability at 276.8 ms p95 and missed the search gate at 4,882.3 ms p95.
+- PS-QA-D08 remains open. The fixed-clock regression reached repeated registration and timed out waiting for HTTP. The current failure provides no verification of the complete rate-limit sequence.
+- PS-QA-D09 is open at priority P1 for verification. The full regression could not complete booking concurrency container startup, database restart recovery or email verification. All five concurrency cases passed on the focused rerun. Restart recovery and email verification remain open.

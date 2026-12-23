@@ -44,7 +44,7 @@ The 60 tasks track independent validation on `qa/production-validation`. Earlier
 | PS-QA-038 | Refund testing | Partial | PaymentSchemaIT passed full and partial refunds, invalid records and timeout operation reuse. Complete callback and cumulative-refund matrix pending. |
 | PS-QA-039 | Payment reconciliation testing | Partial | PaymentSchemaIT passed pending and inconsistent payment detection and refund-alert resolution. Concurrent reconciliation coverage remains. |
 | PS-QA-040 | Notification and outbox testing | Partial | PaymentSchemaIT passed four Mailpit templates, deduplication, leases, retry exhaustion and payment or booking independence. SMS and restart matrix remains. |
-| PS-QA-041 | Customer end-to-end testing | Failed | The final Chrome run timed out navigating to registration. The preceding run aborted the profile request after successful sign-in. |
+| PS-QA-041 | Customer end-to-end testing | Completed | Chrome passed customer booking, fake payment, confirmation and cancellation. |
 | PS-QA-042 | Owner end-to-end testing | Failed | The Chrome owner test stopped at a fixture login request timeout. |
 | PS-QA-043 | Administrator end-to-end testing | Blocked | The combined owner and administrator scenario timed out before administrator steps. |
 | PS-QA-044 | Frontend error-handling testing | Partial | Windows Vitest passed representative conflicts and API errors. Clean Linux frontend remains red. |
@@ -55,7 +55,7 @@ The 60 tasks track independent validation on `qa/production-validation`. Earlier
 | PS-QA-049 | Secrets and sensitive data audit | Partial | Tracked-tree and Git history scans found zero matches for selected markers. Binaries and logs remain outside this evidence. |
 | PS-QA-050 | File upload and export security testing | Partial | CSV sanitization unit test passed. Upload type, size and decoding controls reviewed in source. Full upload API matrix remains. |
 | PS-QA-051 | Privacy and audit testing | Partial | No privacy or deletion routes found in OpenAPI. Policy and behavior validation pending. |
-| PS-QA-052 | Baseline performance testing | Failed | Latest eight-client p95 was 704.9 ms for 5 km search and 4,877.7 ms for 24-court availability. |
+| PS-QA-052 | Baseline performance testing | Failed | Standalone run passed availability at 276.8 ms p95. 5 km search failed at 4,882.3 ms p95. |
 | PS-QA-053 | Load and stress testing | Blocked | The high stress tiers were infeasible with 616–946 MiB available in WSL. No stress assertions executed. |
 | PS-QA-054 | Endurance and resource-leak testing | Blocked | No endurance run with the observed RAM and physical disk headroom. |
 | PS-QA-055 | Infrastructure failure testing | Partial | BookingResilienceIT passed. Wider fault matrix remains. |

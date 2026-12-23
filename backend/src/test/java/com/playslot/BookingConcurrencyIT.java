@@ -1,6 +1,7 @@
 package com.playslot;
 
 import java.sql.SQLException;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.Arrays;
@@ -49,7 +50,8 @@ class BookingConcurrencyIT {
 
     @Container
     static final PostgreSQLContainer DATABASE = new PostgreSQLContainer(
-        DockerImageName.parse("postgis/postgis:17-3.5").asCompatibleSubstituteFor("postgres"));
+        DockerImageName.parse("postgis/postgis:17-3.5").asCompatibleSubstituteFor("postgres"))
+        .withStartupTimeout(Duration.ofMinutes(3));
 
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry properties) {

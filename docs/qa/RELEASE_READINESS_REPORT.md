@@ -26,3 +26,7 @@ The latest isolated suites passed, but Chrome desktop customer sign-in and the 5
 ### Remediation verdict
 
 **NO-GO.** The clean Linux frontend and payment integration gates passed on rerun. The backend integration regression, Chrome journey and both p95 latency gates remain open. Stakeholder UAT and production-scale recovery verification are still pending. [Latest execution evidence](TEST_EXECUTION_REPORT.md#ps-qa-059-remediation-regression)
+
+### Follow-up release decision
+
+**NO-GO.** Frontend verification passed. The backend regression ended with a Mailpit assertion failure, a rate-limit request timeout, and two fixture or restart errors. The benchmark did not produce new p95 data. Release approval remains pending current passing evidence for these gates and the browser journeys. [Follow-up execution](TEST_EXECUTION_REPORT.md#follow-up-blocker-regression)

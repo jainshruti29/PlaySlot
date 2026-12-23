@@ -79,6 +79,8 @@ class ReadAvailability implements FindAvailability {
         var schedules = new HashMap<LocalDate, DayInputs>();
         var selections = new HashMap<PricingRules.CourtSport, List<PricingRules.Cell>>();
         var inventory = new HashMap<UUID, List<SlotProjection.StoredSlot>>();
+        var firstDay = from.atZone(zone).toLocalDate();
+        var endDay = to.minusNanos(1).atZone(zone).toLocalDate();
         for (var court : selected) {
             UUID id = court.courtId();
             var sports = sports(court, query.sportId());
@@ -86,8 +88,7 @@ class ReadAvailability implements FindAvailability {
                 continue;
             }
             var expected = new HashSet<Interval>();
-            var end = to.minusNanos(1).atZone(zone).toLocalDate();
-            for (var day = from.atZone(zone).toLocalDate(); !day.isAfter(end) && day.isBefore(lastDay);
+            for (var day = firstDay; !day.isAfter(endDay) && day.isBefore(lastDay);
                  day = day.plusDays(1)) {
                 var input = schedules.computeIfAbsent(day, key -> new DayInputs(
                     calendar.schedule(venue.venueId(), key, zone), catalog.courtExceptions(courtIds, key),

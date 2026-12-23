@@ -17,7 +17,7 @@ class PostgresNearbyVenues implements NearbyVenues {
         WITH request AS (
             SELECT public.ST_SetSRID(public.ST_MakePoint(:lon, :lat), 4326)::public.geography AS origin
         ), candidates AS MATERIALIZED (
-            SELECT v.id, v.name, v.location, public.ST_Distance(v.location, r.origin, true) AS distance_m
+            SELECT v.id, public.ST_Distance(v.location, r.origin, true) AS distance_m
             FROM catalog.venues v CROSS JOIN request r
             WHERE v.publication_state = 'PUBLISHED' AND v.approval_state = 'APPROVED'
               AND public.ST_DWithin(v.location, r.origin, :coarseRadius, false)
@@ -46,11 +46,12 @@ class PostgresNearbyVenues implements NearbyVenues {
             ORDER BY distance_mm, id
             LIMIT :limit
         )
-        SELECT p.id, p.name, round(p.distance_m)::bigint AS distance_m, p.distance_mm,
+        SELECT p.id, v.name, round(p.distance_m)::bigint AS distance_m, p.distance_mm,
                0 AS price_missing, 0::bigint AS sort_price, offer.price_paise,
-               public.ST_Y(p.location::public.geometry) AS latitude,
-               public.ST_X(p.location::public.geometry) AS longitude
+               public.ST_Y(v.location::public.geometry) AS latitude,
+               public.ST_X(v.location::public.geometry) AS longitude
         FROM page p
+        JOIN catalog.venues v ON v.id = p.id
         CROSS JOIN LATERAL (
             SELECT min(o.price_paise) AS price_paise
             FROM catalog.courts c
