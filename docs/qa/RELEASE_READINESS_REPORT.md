@@ -30,3 +30,5 @@ The latest isolated suites passed, but Chrome desktop customer sign-in and the 5
 ### Follow-up release decision
 
 **NO-GO.** Frontend verification passed. The backend regression ended with a Mailpit assertion failure, a rate-limit request timeout, and two fixture or restart errors. The benchmark did not produce new p95 data. Release approval remains pending current passing evidence for these gates and the browser journeys. [Follow-up execution](TEST_EXECUTION_REPORT.md#follow-up-blocker-regression)
+
+The final Chrome run passed two of three scenarios and stopped at the owner approval refresh. The standalone performance run passed the availability gate at 276.8 ms p95, while concurrent 5 km search failed at 4,882.3 ms. These results retain the NO-GO recommendation.

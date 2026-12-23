@@ -102,3 +102,7 @@ Backend `mvn -o -B -ntp -Dmaven.repo.local=/work/repo -Pci-migrations -Dplayslot
 The focused Maven run selected `BookingConcurrencyIT,CustomerJourneyIT` and exited 1. All five booking-concurrency tests passed. Playwright passed the customer booking, payment and cancellation journey and the mobile keyboard test. The owner and administrator case timed out on the owner browser's login response, before administrator verification. The direct fixture login returned HTTP 200. The owner helper now stays on the sign-in page after registration, avoiding a redundant navigation.
 
 The standalone benchmark rerun exited 0 with zero HTTP errors. The 24-court availability gate passed at 276.8 ms p95. Concurrent 5 km search failed at 4,882.3 ms p95. Release remains NO-GO. [Performance evidence](PERFORMANCE_TEST_REPORT.md#standalone-blocker-retest)
+
+### Final owner and administrator retest
+
+The targeted Maven `CustomerJourneyIT` rerun with `-Dplayslot.e2e=true` exited 1. Chrome passed two of three scenarios. The customer booking journey and mobile keyboard case passed again. The owner scenario passed login, onboarding and administrator approval. It failed after the approval refresh POST aborted without an HTTP response and the browser returned to sign-in. Venue creation, publication and calendar acceptance remain open. The trace showed successful profile reads for both actors before the refresh abort.

@@ -45,8 +45,8 @@ The 60 tasks track independent validation on `qa/production-validation`. Earlier
 | PS-QA-039 | Payment reconciliation testing | Partial | PaymentSchemaIT passed pending and inconsistent payment detection and refund-alert resolution. Concurrent reconciliation coverage remains. |
 | PS-QA-040 | Notification and outbox testing | Partial | PaymentSchemaIT passed four Mailpit templates, deduplication, leases, retry exhaustion and payment or booking independence. SMS and restart matrix remains. |
 | PS-QA-041 | Customer end-to-end testing | Completed | Chrome passed customer booking, fake payment, confirmation and cancellation. |
-| PS-QA-042 | Owner end-to-end testing | Failed | The Chrome owner test stopped at a fixture login request timeout. |
-| PS-QA-043 | Administrator end-to-end testing | Blocked | The combined owner and administrator scenario timed out before administrator steps. |
+| PS-QA-042 | Owner end-to-end testing | Failed | Owner login and onboarding passed. Approval refresh aborted before venue and calendar verification. |
+| PS-QA-043 | Administrator end-to-end testing | Partial | Chrome administrator login and owner application approval passed. Wider administrator journey remains open. |
 | PS-QA-044 | Frontend error-handling testing | Partial | Windows Vitest passed representative conflicts and API errors. Clean Linux frontend remains red. |
 | PS-QA-045 | Responsive and browser testing | Blocked | A later Chrome desktop journey reached sign-in and failed. Earlier smoke runs timed out. Browser and viewport matrix remains open. |
 | PS-QA-046 | Accessibility testing | Partial | Chrome passed the mobile keyboard menu and skip link. The wider matrix remains open. |
