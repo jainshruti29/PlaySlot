@@ -75,3 +75,11 @@ QA-R01 is historical context for PS-QA-D05. The two identifiers refer to the sam
 - PS-QA-D05 remains open for 5 km search. The first follow-up benchmark aborted during warm-up. The standalone retest passed 24-court availability at 276.8 ms p95 and missed the search gate at 4,882.3 ms p95.
 - PS-QA-D08 remains open. The fixed-clock regression reached repeated registration and timed out waiting for HTTP. The current failure provides no verification of the complete rate-limit sequence.
 - PS-QA-D09 is open at priority P1 for verification. The full regression could not complete booking concurrency container startup, database restart recovery or email verification. All five concurrency cases passed on the focused rerun. Restart recovery and email verification remain open.
+
+**PS-QA-D08 passed on retest.** The revised fixed-clock login and registration cases passed in the 88-case Flyway suite. The rate policy and password hashing remain unchanged.
+
+**PS-QA-D05 passed the local retest.** Measured p95 was 341.4 ms for 5 km search and 104.3 ms for 24-court availability. Prior high variability warrants confirmation in release conditions.
+
+**PS-QA-D06 approval refresh verified.** Chrome reached the owner workspace and weekly-hours setup through live role reload. Its later axe failure was reported separately.
+
+**PS-QA-D10** is the weekly-hours accessibility finding. Axe reported low contrast on weekday options during menu closure. The rerun waits for the menu to close before checking the form. The closed-form accessibility checkpoint passed on the final Chrome run.

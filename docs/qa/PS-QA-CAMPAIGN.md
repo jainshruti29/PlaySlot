@@ -45,8 +45,8 @@ The 60 tasks track independent validation on `qa/production-validation`. Earlier
 | PS-QA-039 | Payment reconciliation testing | Partial | PaymentSchemaIT passed pending and inconsistent payment detection and refund-alert resolution. Concurrent reconciliation coverage remains. |
 | PS-QA-040 | Notification and outbox testing | Partial | PaymentSchemaIT passed four Mailpit templates, deduplication, leases, retry exhaustion and payment or booking independence. SMS and restart matrix remains. |
 | PS-QA-041 | Customer end-to-end testing | Completed | Chrome passed customer booking, fake payment, confirmation and cancellation. |
-| PS-QA-042 | Owner end-to-end testing | Failed | Owner login and onboarding passed. Approval refresh aborted before venue and calendar verification. |
-| PS-QA-043 | Administrator end-to-end testing | Partial | Chrome administrator login and owner application approval passed. Wider administrator journey remains open. |
+| PS-QA-042 | Owner end-to-end testing | Completed | Chrome passed approval, venue publication and the private calendar workflow. |
+| PS-QA-043 | Administrator end-to-end testing | Partial | Chrome passed administrator approval in the owner journey. Wider administrator coverage remains open. |
 | PS-QA-044 | Frontend error-handling testing | Partial | Windows Vitest passed representative conflicts and API errors. Clean Linux frontend remains red. |
 | PS-QA-045 | Responsive and browser testing | Blocked | A later Chrome desktop journey reached sign-in and failed. Earlier smoke runs timed out. Browser and viewport matrix remains open. |
 | PS-QA-046 | Accessibility testing | Partial | Chrome passed the mobile keyboard menu and skip link. The wider matrix remains open. |
@@ -55,14 +55,14 @@ The 60 tasks track independent validation on `qa/production-validation`. Earlier
 | PS-QA-049 | Secrets and sensitive data audit | Partial | Tracked-tree and Git history scans found zero matches for selected markers. Binaries and logs remain outside this evidence. |
 | PS-QA-050 | File upload and export security testing | Partial | CSV sanitization unit test passed. Upload type, size and decoding controls reviewed in source. Full upload API matrix remains. |
 | PS-QA-051 | Privacy and audit testing | Partial | No privacy or deletion routes found in OpenAPI. Policy and behavior validation pending. |
-| PS-QA-052 | Baseline performance testing | Failed | Standalone run passed availability at 276.8 ms p95. 5 km search failed at 4,882.3 ms p95. |
+| PS-QA-052 | Baseline performance testing | Completed | Standalone eight-client benchmark passed both gates at 341.4 ms and 104.3 ms p95. |
 | PS-QA-053 | Load and stress testing | Blocked | The high stress tiers were infeasible with 616–946 MiB available in WSL. No stress assertions executed. |
 | PS-QA-054 | Endurance and resource-leak testing | Blocked | No endurance run with the observed RAM and physical disk headroom. |
 | PS-QA-055 | Infrastructure failure testing | Partial | BookingResilienceIT passed. Wider fault matrix remains. |
 | PS-QA-056 | Backup and restore validation | Completed | Application-schema fixture restored all 55 application tables and matched booking ownership and payment totals. Production recovery targets remain separate. |
 | PS-QA-057 | Business requirements and UAT validation | Blocked | Requires stakeholder acceptance and confirmed launch scope. |
 | PS-QA-058 | Defect consolidation and triage | Completed | Findings have unique IDs, evidence, severity, priority, impact and remediation. Retesting and closure remain separate. |
-| PS-QA-059 | Full regression testing | Failed | Linux frontend passed. Backend, Chrome and latency gates remain open. See the execution report. |
+| PS-QA-059 | Full regression testing | Failed | Combined Maven run had one fixture startup error. Targeted upgrade and rate-limit checks passed. Latest results are in the execution report. |
 | PS-QA-060 | Final release-readiness recommendation | Completed | Conditional NO-GO published. Release authorization remains pending. |
 
 ## First-pass findings and evidence

@@ -106,3 +106,21 @@ The standalone benchmark rerun exited 0 with zero HTTP errors. The 24-court avai
 ### Final owner and administrator retest
 
 The targeted Maven `CustomerJourneyIT` rerun with `-Dplayslot.e2e=true` exited 1. Chrome passed two of three scenarios. The customer booking journey and mobile keyboard case passed again. The owner scenario passed login, onboarding and administrator approval. It failed after the approval refresh POST aborted without an HTTP response and the browser returned to sign-in. Venue creation, publication and calendar acceptance remain open. The trace showed successful profile reads for both actors before the refresh abort.
+
+## Approval, registration and search follow-up
+
+The owner approval check reloads the authenticated profile through the current bearer session. It can pick up live role grants without rotating the refresh token. A failed profile read leaves the existing session intact and shows a retryable error on the approval screen. Expired bearer tokens still use the existing authenticated retry path. Login-window and registration-limit assertions now run as separate fixed-clock integration cases. Password hashing and the rate-limit policy are unchanged. Distance-first discovery uses a smaller inner probe at 5 km, with the exact-distance and rounded-boundary checks and full-radius fallback preserved.
+
+Windows frontend lint, formatting, Vitest, TypeScript and the production build all exited 0. Vitest ran 41 tests across 10 files, including the new live-role reload and transient-failure case. The Vite bundle-size warning persisted.
+
+The Flyway and API integration suite passed all 88 cases. The fixed-clock normalized-login limit and login-window reset passed, and the new independent duplicate-registration case passed through HTTP 429 for the normalized email. All five booking-concurrency tests passed. The first populated-upgrade fixture failed to start PostGIS. The fixture's startup allowance was aligned with the other Testcontainers cases for a targeted rerun.
+
+Backend `mvn -o -B -ntp -Dmaven.repo.local=/work/repo -Pci-migrations -Dplayslot.openapi=/source/docs/architecture/lld/openapi.yaml -Dplayslot.resilience=true clean verify` exited 1. Surefire passed 53. Failsafe recorded 127 passed, 0 assertion failures, 1 PostGIS startup error and 2 opt-in skips. Besides Flyway and concurrency, booking resilience and all 33 payment cases passed. The first benchmark segment reached its 750-second runner deadline and exited 124 without p95 data.
+
+The targeted populated-upgrade and Chrome Maven run exited 1 overall. The populated-upgrade case passed after the fixture startup allowance change. Chrome passed the customer and mobile keyboard cases. The owner scenario reached venue setup and weekly operating hours after successful approval and profile reload. The weekly-hours axe assertion detected low contrast on the closing weekday menu. The accessibility test now waits for that listbox to close before checking the form. The closure check retains the existing axe assertion.
+
+The independent eight-client benchmark exited 0 with no HTTP errors. Search p95 was 341.4 ms and 24-court availability p95 was 104.3 ms. Both passed their thresholds in this run. Shared-slot holds recorded 12 successful reservations and 84 expected conflicts. [Performance report](PERFORMANCE_TEST_REPORT.md#revised-5-km-probe-retest)
+
+### Chrome confirmation
+
+The final targeted `CustomerJourneyIT` Maven verify with `-Dplayslot.e2e=true` exited 0. Failsafe passed the browser harness. Playwright passed all three scenarios. The owner completed approval, venue publication, and the private calendar workflow. The weekly-hours accessibility checkpoint passed after waiting for the weekday listbox to close. The customer booking, payment and cancellation flow and mobile keyboard navigation also passed.

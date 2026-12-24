@@ -59,7 +59,7 @@ export function createSession(api: SessionApi) {
     return refreshing;
   }
 
-  return {
+  const session = {
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -102,6 +102,13 @@ export function createSession(api: SessionApi) {
       void api.logout(pair.refreshToken).catch(() => {});
     },
     refresh,
+    async reloadProfile(): Promise<Profile | undefined> {
+      const attempt = version;
+      const profile = await session.authorized(api.me);
+      if (attempt !== version) return undefined;
+      publish(profile);
+      return profile;
+    },
     async logout() {
       const previous = tokens;
       clear();
@@ -115,6 +122,7 @@ export function createSession(api: SessionApi) {
       }
     },
   };
+  return session;
 }
 
 export const session = createSession(authApi);

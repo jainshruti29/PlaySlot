@@ -341,23 +341,33 @@ class FlywayMigrationIT {
             assertThat(sessions.findByUserId(pair.userId())).hasSize(1);
             assertThat(registerAndLogin(client).access()).isNotBlank();
 
-            String registration = """
-                {"email":"%s","password":"%s"}
-                """.formatted(pair.email(), LOGIN_PASSWORD);
-            for (int attempt = 0; attempt < 5; attempt++) {
-                assertThat(client.send(jsonRequest("/api/v1/auth/register", registration),
-                    HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(202);
-            }
-            var rejected = client.send(jsonRequest("/api/v1/auth/register", registration),
-                HttpResponse.BodyHandlers.ofString());
-            assertThat(rejected.statusCode()).isEqualTo(429);
-            assertThat((String) JsonPath.read(rejected.body(), "$.code")).isEqualTo("AUTH_REQUEST_LIMIT");
-
             byte[] bucket = MessageDigest.getInstance("SHA-256").digest(
                 ("login:email:" + pair.email()).getBytes(StandardCharsets.UTF_8));
             jdbc.update("UPDATE identity.challenge_limits SET window_started = now() - interval '30 minutes' WHERE bucket = ?",
                 bucket);
             assertThat(login(client, pair.email(), LOGIN_PASSWORD).statusCode()).isEqualTo(200);
+        }
+    }
+
+    @Test
+    void limitsDuplicateRegistrationByNormalizedEmail() throws Exception {
+        org.mockito.Mockito.doReturn(Instant.now()).when(clock).instant();
+        try (var client = HttpClient.newHttpClient()) {
+            String email = UUID.randomUUID() + "@example.test";
+            String registration = """
+                {"email":"%s","password":"%s"}
+                """.formatted(email, LOGIN_PASSWORD);
+            for (int attempt = 0; attempt < 6; attempt++) {
+                assertThat(client.send(jsonRequest("/api/v1/auth/register", registration),
+                    HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(202);
+            }
+            var rejected = client.send(jsonRequest("/api/v1/auth/register", """
+                {"email":"%s","password":"%s"}
+                """.formatted(email.toUpperCase(java.util.Locale.ROOT), LOGIN_PASSWORD)),
+                HttpResponse.BodyHandlers.ofString());
+            assertThat(rejected.statusCode()).isEqualTo(429);
+            assertThat((String) JsonPath.read(rejected.body(), "$.code")).isEqualTo("AUTH_REQUEST_LIMIT");
+
         }
     }
 

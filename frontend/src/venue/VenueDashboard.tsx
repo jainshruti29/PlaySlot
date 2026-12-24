@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { Alert, Button, Chip, MenuItem, TextField } from '@mui/material';
 import { ApiError } from '../api/client';
 import { session, useSession } from '../auth/session';
@@ -22,6 +22,14 @@ function Onboarding({ actor }: { actor: string }) {
       }
     },
   });
+  const checkApproval = useMutation({
+    mutationFn: async () => {
+      const profile = await session.reloadProfile();
+      if (profile && !profile.platformRoles.includes('PARTNER')) {
+        await application.refetch({ throwOnError: true });
+      }
+    },
+  });
   return (
     <section className="venue-panel">
       <h2>Venue partner access</h2>
@@ -32,7 +40,10 @@ function Onboarding({ actor }: { actor: string }) {
       ) : application.data ? (
         <>
           <p>Application status: {application.data.status.toLowerCase()}.</p>
-          <Button onClick={() => void session.refresh().then(() => application.refetch())}>
+          {checkApproval.isError && (
+            <Alert severity="error">Unable to check approval. Try again.</Alert>
+          )}
+          <Button loading={checkApproval.isPending} onClick={() => checkApproval.mutate()}>
             Check approval again
           </Button>
         </>

@@ -1,5 +1,7 @@
 package com.playslot;
 
+import java.time.Duration;
+
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -15,7 +17,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class QaPopulatedUpgradeIT {
     @Container
     static final PostgreSQLContainer DATABASE = new PostgreSQLContainer(
-        DockerImageName.parse("postgis/postgis:17-3.5").asCompatibleSubstituteFor("postgres"));
+        DockerImageName.parse("postgis/postgis:17-3.5").asCompatibleSubstituteFor("postgres"))
+        .withStartupTimeout(Duration.ofMinutes(3));
 
     @Test
     void upgradesVersion37WithoutLosingPersistedCatalogData() {

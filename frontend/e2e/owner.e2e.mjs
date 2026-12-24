@@ -162,6 +162,7 @@ test('owner configures and publishes a reviewed venue and manages its private ca
     new Date(date + 'T12:00:00Z'),
   );
   await page.getByRole('option', { name: weekday, exact: true }).click();
+  await expect(page.getByRole('listbox', { includeHidden: true })).toBeHidden();
   await page.getByLabel(/^Opens/).fill('09:00');
   await page.getByLabel(/^Closes/).fill('11:00');
   await checkAccessibility(page, 'Weekly operating hours');

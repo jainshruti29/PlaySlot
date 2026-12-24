@@ -26,6 +26,22 @@ afterEach(() => {
 });
 
 describe('in-memory authentication session', () => {
+  it('reloads live roles with the existing session and preserves it on a network failure', async () => {
+    const { api, profile, session } = fixture();
+    await session.login('owner@example.test', 'password');
+    const approved = { ...profile, platformRoles: ['CUSTOMER', 'PARTNER'] };
+    api.me.mockRejectedValueOnce(new Error('Connection lost')).mockResolvedValueOnce(approved);
+
+    await expect(session.reloadProfile()).rejects.toThrow('Connection lost');
+    expect(session.getSnapshot().profile).toEqual(profile);
+    await session.reloadProfile();
+
+    expect(api.me).toHaveBeenLastCalledWith('access');
+    expect(api.refresh).not.toHaveBeenCalled();
+    expect(session.getSnapshot().profile).toEqual(approved);
+    await session.logout();
+  });
+
   it('refreshes a rejected bearer token and retries the authorized request once', async () => {
     const { session, api } = fixture();
     await session.login('owner@example.test', 'password');

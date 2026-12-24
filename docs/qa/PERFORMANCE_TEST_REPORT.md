@@ -47,3 +47,14 @@ The isolated `PerformanceBaselineIT` invocation ran after the backend regression
 `mvn -o -B -ntp -Pci-migrations -Dit.test=PerformanceBaselineIT -Dplayslot.performance=true clean verify` ran against fresh disposable PostGIS, with unrelated unit tests excluded. Exit 0. One benchmark test passed with zero HTTP errors. At eight clients, 5 km search measured 4,882.3 ms p95 and 10.8 requests per second, failing the 500 ms gate. Availability for 24 courts measured 276.8 ms p95 and 65.6 requests per second, passing the 300 ms gate in this run. Hot-slot holds produced 12 successes and 84 expected conflicts. Search remains a release blocker.
 
 The server-side p95 for concurrent search was 4,668.2 ms. The principal search SQL statement averaged 134.6 ms under concurrency and 2.86 ms in the single-client run. The server and database measurements establish contention or workload sensitivity, but do not isolate its cause.
+
+### Revised 5 km probe retest
+
+The standalone `mvn -o -B -ntp -Pci-migrations -Dit.test=PerformanceBaselineIT -Dplayslot.performance=true clean verify` run used fresh PostGIS and the existing eight-client workload. Unrelated unit tests were excluded and the fixture mail health check was disabled. Exit 0. One benchmark test passed with no HTTP errors.
+
+| Eight-client workload | p95 | Gate | Requests/s | Result |
+| --- | ---: | ---: | ---: | --- |
+| 5 km search | 341.4 ms | 500 ms | 92.3 | Passed |
+| Availability, 24 courts | 104.3 ms | 300 ms | 103.8 | Passed |
+
+Each workload used 96 requests. The 5 km search p99 was 682.2 ms and 24-court availability p99 was 120.1 ms. Shared-slot hold p95 was 222.4 ms with 12 successes and 84 expected conflicts. The earlier benchmark segment timed out without p95 data. This is one passing local measurement. Previous variability remains part of the record.

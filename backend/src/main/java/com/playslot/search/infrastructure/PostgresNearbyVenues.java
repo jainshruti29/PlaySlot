@@ -142,7 +142,7 @@ class PostgresNearbyVenues implements NearbyVenues {
         boolean distanceOnly = priceOrder == 0 && query.minPricePaise() == null && query.maxPricePaise() == null;
         List<Match> rows;
         if (distanceOnly && after == null && query.radiusMeters() >= 5_000) {
-            int innerRadius = Math.min(5_000, query.radiusMeters() / 2);
+            int innerRadius = Math.min(5_000, query.radiusMeters() * 3 / 10);
             rows = read(query, after, readAt, anchor, priceOrder, FIND_DISTANCE, innerRadius);
             // An extra row strictly inside the rounded boundary proves that the outer ring cannot change this page.
             if (rows.size() > query.limit()
