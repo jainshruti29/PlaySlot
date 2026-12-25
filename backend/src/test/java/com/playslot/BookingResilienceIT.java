@@ -166,11 +166,15 @@ class BookingResilienceIT {
 
     private static ConfigurableApplicationContext start(String secret) {
         String jdbcUrl = DATABASE.getJdbcUrl();
-        var connection = jdbcUrl + (jdbcUrl.contains("?") ? "&" : "?") + "connectTimeout=2&socketTimeout=4";
+        String parameters = jdbcUrl + (jdbcUrl.contains("?") ? "&" : "?");
+        var connection = parameters + "connectTimeout=2&socketTimeout=4";
+        var migrations = parameters + "connectTimeout=5&socketTimeout=30";
         return new SpringApplicationBuilder(PlaySlotApplication.class).run(
             "--server.address=127.0.0.1", "--server.port=0", "--management.health.mail.enabled=false",
             "--spring.datasource.url=" + connection, "--spring.datasource.username=" + DATABASE.getUsername(),
             "--spring.datasource.password=" + DATABASE.getPassword(), "--spring.datasource.hikari.connection-timeout=2000",
+            "--spring.flyway.url=" + migrations, "--spring.flyway.user=" + DATABASE.getUsername(),
+            "--spring.flyway.password=" + DATABASE.getPassword(),
             "--PLAYSLOT_JWT_SECRET_BASE64=" + secret,
             "--playslot.slots.cache.enabled=true", "--playslot.slots.cache.host=" + REDIS.getHost(),
             "--playslot.slots.cache.port=" + REDIS.getMappedPort(6379), "--playslot.slots.cache.password=",

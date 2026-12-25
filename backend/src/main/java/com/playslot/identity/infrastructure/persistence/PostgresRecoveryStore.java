@@ -61,7 +61,7 @@ class PostgresRecoveryStore implements RecoveryStore {
             return false;
         }
         var now = now();
-        jdbc.update("UPDATE identity.account_challenges SET spent_at = ? WHERE user_id = ? AND purpose = ? AND spent_at IS NULL",
+        jdbc.update("UPDATE identity.account_challenges SET spent_at = greatest(issued_at, ?) WHERE user_id = ? AND purpose = ? AND spent_at IS NULL",
             now, userId, purpose.name());
         jdbc.update("INSERT INTO identity.account_challenges (digest, user_id, purpose, issued_at, expires_at) VALUES (?, ?, ?, ?, ?)",
             digest, userId, purpose.name(), now, now.plus(lifetime));
@@ -80,7 +80,7 @@ class PostgresRecoveryStore implements RecoveryStore {
         UUID userId = candidates.getFirst();
         var now = now();
         int consumed = jdbc.update("""
-            UPDATE identity.account_challenges SET spent_at = ?
+            UPDATE identity.account_challenges SET spent_at = greatest(issued_at, ?)
             WHERE digest = ? AND purpose = ? AND spent_at IS NULL AND expires_at > ?
             """, now, digest, purpose.name(), now);
         if (consumed == 0) {

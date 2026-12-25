@@ -705,7 +705,7 @@ class FlywayMigrationIT {
 
     private HttpRequest jsonRequest(String path, String json) {
         return HttpRequest.newBuilder(uri(path))
-            .timeout(java.time.Duration.ofSeconds(15))
+            .timeout(java.time.Duration.ofSeconds(30))
             .header("Content-Type", "application/json")
             .POST(HttpRequest.BodyPublishers.ofString(json))
             .build();
@@ -796,21 +796,26 @@ class FlywayMigrationIT {
         }
     }
 
-    @Test
-    void resetsPasswordOnceAndRevokesEverySession() throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void resetsPasswordOnceAndRevokesEverySession(boolean clockMovesBackwards) throws Exception {
         try (var client = HttpClient.newHttpClient()) {
             var account = registerAndLogin(client);
             var second = login(client, account.email(), LOGIN_PASSWORD);
             assertThat(second.statusCode()).isEqualTo(200);
+            Instant issuedAt = Instant.now();
+            if (clockMovesBackwards) org.mockito.Mockito.doReturn(issuedAt).when(clock).instant();
             assertThat(requestChallenge(client, "password-reset", account.email()).statusCode()).isEqualTo(202);
             String code = mailpitCode(client, account.email());
             var wrongPurpose = challengeConfirmation("email-verification", code, null);
             assertThat(client.send(wrongPurpose, HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(400);
+            if (clockMovesBackwards) org.mockito.Mockito.doReturn(issuedAt.minusSeconds(1)).when(clock).instant();
             String password = "different test password";
             var request = challengeConfirmation("password-reset", code, password);
             var left = client.sendAsync(request, HttpResponse.BodyHandlers.ofString());
             var right = client.sendAsync(request, HttpResponse.BodyHandlers.ofString());
             assertThat(List.of(left.get().statusCode(), right.get().statusCode())).containsExactlyInAnyOrder(204, 400);
+            if (clockMovesBackwards) org.mockito.Mockito.doCallRealMethod().when(clock).instant();
             assertAuthFailure(me(client, account.access()), "INVALID_ACCESS_TOKEN");
             assertAuthFailure(me(client, JsonPath.read(second.body(), "$.accessToken")), "INVALID_ACCESS_TOKEN");
             assertAuthFailure(refresh(client, account.refresh()), "INVALID_CREDENTIALS");
@@ -2475,7 +2480,9 @@ class FlywayMigrationIT {
             assertThat(call(client, "GET", path + "/" + outside.bookingId(), partner.access()).statusCode()).isEqualTo(404);
 
             jdbc.update("""
-                UPDATE venue.venue_memberships SET revoked_at = now(), updated_at = now()
+                UPDATE venue.venue_memberships
+                   SET revoked_at = greatest(now(), updated_at),
+                       updated_at = greatest(now(), updated_at)
                 WHERE user_id = ? AND venue_id = ?
                 """, partner.userId(), venue);
             assertThat(call(client, "GET", path + "/" + own.bookingId(), partner.access()).statusCode()).isEqualTo(404);

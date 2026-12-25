@@ -83,3 +83,7 @@ QA-R01 is historical context for PS-QA-D05. The two identifiers refer to the sam
 **PS-QA-D06 approval refresh verified.** Chrome reached the owner workspace and weekly-hours setup through live role reload. Its later axe failure was reported separately.
 
 **PS-QA-D10** is the weekly-hours accessibility finding. Axe reported low contrast on weekday options during menu closure. The rerun waits for the menu to close before checking the form. The closed-form accessibility checkpoint passed on the final Chrome run.
+
+**PS-QA-D11 · High · Regression passed.** A backward application clock could stamp a spent recovery challenge before its issue time and violate the PostgreSQL check constraint. The timestamp now preserves the challenge invariant. Both concurrent password-reset variants passed on real PostgreSQL. The specific constraint behind the original two HTTP 500 responses was unavailable in the logs.
+
+**PS-QA-D12 · Medium · Regression passed.** The owner reservation authorization fixture assigned a revocation timestamp earlier than the membership's creation time after the database wall clock moved backwards. PostgreSQL rejected the update and the revocation assertions could not run. The fixture now uses the later of the database time and the previous update timestamp. The authorization case passed in the final full backend run.
