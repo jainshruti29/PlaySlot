@@ -77,4 +77,4 @@ The [MVP master test plan](docs/MASTER-TEST-PLAN.md) maps requirements to test e
 
 ## Project status
 
-The project has local infrastructure, a modular Spring Boot backend with Flyway and shared API conventions, and a React partner portal with a typed API client. The portal verifies connectivity through the backend health endpoint. The [low-level design](docs/architecture/lld/README.md) and [database ERD](docs/architecture/database-erd.md) describe the feature work ahead. CI covers both builds, migrations, and dependency checks.
+PlaySlot has a React web app for customer discovery and booking, venue operations, and administration. The Spring Boot backend provides identity, inventory, booking, payment, and operations APIs. The [feature guide](docs/FEATURE-GUIDE.md) lists available workflows, local testing prerequisites, and current scope gaps. The [release readiness report](docs/qa/RELEASE_READINESS_REPORT.md) records the remaining production gates.
