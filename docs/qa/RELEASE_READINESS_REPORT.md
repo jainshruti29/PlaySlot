@@ -36,3 +36,5 @@ The final Chrome run passed two of three scenarios and stopped at the owner appr
 ### Approval refresh, registration and search retest
 
 Both rate-limit cases, all three Chrome scenarios and both latency thresholds passed in local verification. The populated-upgrade fixture passed its targeted repeat after the combined backend run reported a startup error. Broader release readiness still depends on the remaining campaign items, including stakeholder UAT and production-scale recovery evidence. [Latest execution evidence](TEST_EXECUTION_REPORT.md#approval-registration-and-search-follow-up)
+
+The combined backend confirmation attempt passed its unit, concurrency and populated-upgrade checks before the runner deadline. It did not report a complete integration result. Release remains on hold pending a clean combined run and the outstanding stakeholder and operational gates.

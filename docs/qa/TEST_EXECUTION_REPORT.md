@@ -124,3 +124,7 @@ The independent eight-client benchmark exited 0 with no HTTP errors. Search p95 
 ### Chrome confirmation
 
 The final targeted `CustomerJourneyIT` Maven verify with `-Dplayslot.e2e=true` exited 0. Failsafe passed the browser harness. Playwright passed all three scenarios. The owner completed approval, venue publication, and the private calendar workflow. The weekly-hours accessibility checkpoint passed after waiting for the weekday listbox to close. The customer booking, payment and cancellation flow and mobile keyboard navigation also passed.
+
+### Combined backend confirmation attempt
+
+A fresh disposable PostGIS and Mailpit run repeated `mvn -o -B -ntp -Dmaven.repo.local=/work/repo -Pci-migrations -Dplayslot.openapi=/source/docs/architecture/lld/openapi.yaml -Dplayslot.resilience=true clean verify` after the upgrade fixture change. The runner exited 124 at its 1,450-second deadline. It had reported 53 passing unit and contract tests, five passing booking-concurrency tests, one passing populated-upgrade test and one opt-in benchmark skip. The remaining integration cases did not report a final result in this attempt. The prior complete run and successful focused retests remain separate evidence. A single clean combined backend run remains unverified.

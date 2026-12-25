@@ -62,7 +62,7 @@ The 60 tasks track independent validation on `qa/production-validation`. Earlier
 | PS-QA-056 | Backup and restore validation | Completed | Application-schema fixture restored all 55 application tables and matched booking ownership and payment totals. Production recovery targets remain separate. |
 | PS-QA-057 | Business requirements and UAT validation | Blocked | Requires stakeholder acceptance and confirmed launch scope. |
 | PS-QA-058 | Defect consolidation and triage | Completed | Findings have unique IDs, evidence, severity, priority, impact and remediation. Retesting and closure remain separate. |
-| PS-QA-059 | Full regression testing | Failed | Combined Maven run had one fixture startup error. Targeted upgrade and rate-limit checks passed. Latest results are in the execution report. |
+| PS-QA-059 | Full regression testing | Partial | The targeted blockers passed. The final combined backend attempt reached its deadline before completing integration tests. |
 | PS-QA-060 | Final release-readiness recommendation | Completed | Conditional NO-GO published. Release authorization remains pending. |
 
 ## First-pass findings and evidence
